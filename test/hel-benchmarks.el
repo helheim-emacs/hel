@@ -113,6 +113,42 @@ The WORD leaves out the punctuation around itself."
   "Surround a word with parentheses with every cursor."
   :keys "w m s (")
 
+(hel-bench-define quote-selection
+  "Select an inner quotation and then its containing string."
+  :keys "l l l l l l l l m i q m i q"
+  :mode emacs-lisp-mode
+  :line "\"say 'inner%d' tail\"")
+
+(hel-bench-define quote-long-comment
+  "Select a quotation in a long inline comment at every cursor."
+  :keys "l l l l l l l l m i q"
+  :mode emacs-lisp-mode
+  :line (concat "x ;; (((“word%d”))) " (make-string 200 ?a)))
+
+(hel-bench-define quote-long-comment-repeat
+  "Select a quotation twice in a long inline comment at every cursor."
+  :keys "l l l l l l l l m i q m i q"
+  :mode emacs-lisp-mode
+  :line (concat "x ;; (((“word%d”))) " (make-string 200 ?a)))
+
+(hel-bench-define pair-closest-comment
+  "Select the closest pair in a long inline comment at every cursor."
+  :keys "l l l l l l l l m i m"
+  :mode emacs-lisp-mode
+  :line (concat "x ;; (((“word%d”))) " (make-string 200 ?a)))
+
+(hel-bench-define pair-closest-comment-repeat
+  "Grow from a quotation to brackets in a long inline comment."
+  :keys "l l l l l l l l m i m m i m"
+  :mode emacs-lisp-mode
+  :line (concat "x ;; (((“word%d”))) " (make-string 200 ?a)))
+
+(hel-bench-define pair-closest-comment-count
+  "Walk all enclosing pair kinds in a long inline comment."
+  :keys "l l l l l l l l 9 m a m"
+  :mode emacs-lisp-mode
+  :line (concat "x ;; (((“word%d”))) " (make-string 200 ?a)))
+
 (hel-bench-define expand-selection
   "Expand the selection of every cursor from a symbol to its enclosing form."
   :keys "l l M-o M-o"
@@ -139,11 +175,15 @@ The WORD leaves out the punctuation around itself."
 
 (hel-bench-define pair-any-bracket
   "Select the inside of the nearest bracket pair with every cursor.
-Only the parentheses hold a cursor, so the producers of the square and the
-curly brackets find no pair around it."
-  :keys "l l m i m"
+Only the parentheses hold a cursor."
+  :keys "l l m i b"
   :mode emacs-lisp-mode
   :line "(foo %d bar baz)")
+
+(hel-bench-define pair-quote
+  "Select the text inside a quote that needs its own syntax table."
+  :keys "l l m i '"
+  :line "'%d words'\n")
 
 ;; A search for the nearest thing starts with a small window and doubles
 ;; it.  The busy scenarios hold a thing near every cursor and many other

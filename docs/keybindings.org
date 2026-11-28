@@ -402,13 +402,28 @@ it adds the next object, and =M-i= removes it.
 - =ma= + =!=, =@=, =#=, =$=, =%=, =^=, =&=, =*=, =~=, ~=~, =_= ::
   Mark the whole region enclosed in this characters.
 
-- =mb= or =mim= :: Mark inside the closest brackets: =( )=, =[ ]= or ={ }=,
-  whichever lie closest.
-- =mam= :: Mark around the closest brackets.
+- =mb= or =mib= :: Mark inside the innermost pair of brackets recognized by
+  the language. Angle brackets count in tree-delimited constructs or HTML/XML
+  markup; use =mi<= to look for them explicitly elsewhere.
+- =mab= :: Mark around the innermost pair of brackets.
+- =mim= :: Mark inside the closest brackets, quotation or native string.
+  Leave out leading and trailing whitespace between the delimiters.
+- =mam= :: Mark around that closest pair, including its complete delimiters.
+  Counts and repeats can grow across pair kinds. Local prose, comments and
+  string contents accept asymmetric quotations. Angle brackets qualify in
+  tree-delimited constructs or HTML/XML markup, not as comparison operators
+  or general prose delimiters.
+- =mq= or =miq= :: Mark inside the innermost pair of quotes, leaving out leading
+  and trailing whitespace. Recognizes the mode's strings and text quotations
+  independently of the individual quote keys.
+- =maq= :: Mark around the innermost pair of quotes.
 
 A repeated bracket key selects the next brackets outward, and a count goes
 that many brackets outward: =2mi(= selects inside the second parentheses
 around the cursor. =M-i= returns to the selection before.
+
+=mdm= deletes the closest pair at the cursor; =mrm= replaces it. The =m= key
+still inserts literal =m= delimiters with =msm= or as a replacement key.
 
 ** Surround
 
@@ -425,17 +440,22 @@ around the cursor. =M-i= returns to the selection before.
   - Right brackets — =)=, =]=, =}= — do the opposite: they remove all spaces or
     newlines from the selection and are inserted tightly.
 
+  - =msb= wraps the selection in parentheses and =msq= wraps it in double
+    quotes, without adding padding. As replacement keys after =mr=, =b= and =q=
+    insert the same delimiters.
+
 - =md= :: Delete surround. Left brackets — =(=, =[=, ={= — also delete the
   spaces inside the brackets, right brackets delete only the brackets.
-  A delimiter alone on its line goes with its line. =mdm= deletes the
-  closest brackets.
+  A delimiter alone on its line goes with its line. =mdb= deletes the
+  innermost brackets, and =mdq= deletes the innermost quotes.
 
 - =mr= :: Change (replace) surround. Only the delimiters change: the spaces
-  and the line breaks inside the pair stay.
+  and the line breaks inside the pair stay. =mrb= and =mrq= find the innermost
+  brackets or quotes and ask for the replacement key.
 
 *** Surround with HTML/XML tag
 
-- =mst= :: Surround selection with HTML/XML tag.
+- =msx= :: Surround selection with HTML/XML tag.
 
   Type ~div class="box"~​ and selection will be wraped in ~<div class="box">~
   and ~</div>~.
@@ -443,13 +463,13 @@ around the cursor. =M-i= returns to the selection before.
   With linewise selection (made with =x=) tags will be placed on the
   separate lines.
 
-- =mdt= :: Ask for tag and delete it.
+- =mdx= :: Ask for tag and delete it.
 
   Type ~div~​ and enclosing ~<div class="box">~ and ~</div>~ tag will be deleted.
 
   An empty input deletes the nearest enclosing tag.
 
-- =mrt= :: Replace one tag with another. An empty input means the nearest
+- =mrx= :: Replace one tag with another. An empty input means the nearest
   enclosing tag.
 
 ** Search

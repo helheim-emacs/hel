@@ -398,19 +398,7 @@ Both modes give the same answer."
                 ((symbol-function 'end-of-visual-line)
                  (lambda (&rest _) (goto-char 9))))
         (should (= (hel-line-begin) 5))
-        (should (= (hel-line-end) 9))
-        (should-not (hel-bolp))
-        (goto-char 5)
-        (should (hel-bolp))))))
-
-(ert-deftest hel-bolp-uses-bolp-on-logical-lines ()
-  (hel-test-with #'fundamental-mode "one\ntwo words|"
-    (put-text-property 5 9 'invisible t)
-    (let ((visual-line-mode nil))
-      (goto-char 5)
-      (should (hel-bolp))
-      (goto-char 9)
-      (should-not (hel-bolp)))))
+        (should (= (hel-line-end) 9))))))
 
 (ert-deftest hel-visual-line-selection-p-checks-both-edges ()
   (hel-test-with #'fundamental-mode "one two three four|"

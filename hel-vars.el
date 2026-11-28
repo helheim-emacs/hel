@@ -328,30 +328,6 @@ and which for all."
   "List of minor-modes that will be temporarily disabled while there are more
 then one cursor in the buffer.")
 
-(defvar-local hel-surround-alist nil
-  "Alist of (KEY . SPEC) elements for the surround commands.
-This variable is obsolete. Use `hel-pair-sources' for what `md' and `mr'
-find, and `hel-surround-delimiters' for what `ms' and `mr' insert. An
-element of this alist wins over both of them.
-
-KEY is a character. SPEC is a plist:
-
-`:insert'    A cons (LEFT . RIGHT) of the strings that `ms' inserts, or
-             a function that returns one.
-
-`:remove'    A cons (LEFT . RIGHT) of the strings around the text that
-             `md' deletes, or a function that returns the four positions
-             (LEFT-START LEFT-END RIGHT-START RIGHT-END) of the two
-             delimiters around point.
-
-`:regexp'    When non-nil, LEFT and RIGHT of `:remove' are regexps.
-
-`:balanced'  When non-nil, the nested pairs of LEFT and RIGHT are skipped.")
-
-(make-obsolete-variable 'hel-surround-alist
-                        "use `hel-pair-sources' and `hel-surround-delimiters'."
-                        "0.14.0")
-
 (defcustom hel-search-initial-delay 0.25
   "Seconds to wait before beginning to lazily highlight all matches.
 This setting only has effect when the search string is shorter than
@@ -483,19 +459,10 @@ The command `hel-extend-selection', bound to `v', toggles it. A motion
 command passes it as `:merge-selections' to `hel-define-command'.")
 
 (hel-defvar-permanent-local hel-selection-history nil
-  "The selections of expand and text object commands run one after another.
-The newest entry comes first and holds the current selection. The oldest
-entry holds the selection before the first of these commands.
-`hel-shrink-selection' returns to the previous entry.
-
-Each entry is a list (SELECTION RUN). SELECTION has the form that
-`hel-selection' returns.
-
-RUN is non-nil when a repeated command selects several text objects in a row.
-For example, select two functions with `mif mif'. The first `mif' creates the
-selection and the second one extends it. RUN is a list (KEY FIRST LAST).
-KEY is a list of the object name and the kind of range, `:inner' or `:around'.
-FIRST and LAST are the first and the last selected objects.")
+  "Selection steps made by expansion and text object commands, newest first.
+The newest step holds the latest selection; the oldest holds the selection
+before the chain began. `hel-shrink-selection' returns to the previous step.
+Each `hel--selection-history-step' may hold state for repeating its command.")
 
 (hel-defvar-permanent-local hel--selections-before-insert nil
   "The selections of all cursors before the command that started Insert state.

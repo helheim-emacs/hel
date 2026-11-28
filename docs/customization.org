@@ -52,30 +52,39 @@ self-inserting Hel starts in Normal state; otherwise — in Emacs state.
 
 * Pairs and surround
 
-Two buffer-local variables define the pairs of delimiters. A major-mode
-hook can change them for its buffers.
+~hel-surround-alist~ is buffer-local, so a major-mode hook can change it
+for its buffers. Each entry starts with the key character followed by
+its properties. The first entry for a key wins.
 
-- ~hel-pair-sources~ :: what =mi=, =ma=, =md= and =mr= find for a key
-  character. Each element is =(CHAR SOURCE...)=, and a source returns
-  a pair producer. A character without an element pairs with itself, as
-  the stars of =*bold*=.
-- ~hel-surround-delimiters~ :: what =ms= and =mr= insert for a key
-  character, and the /padding/ of the key: the whitespace between
-  a delimiter and the text. Each element is =(CHAR DELIMITERS :padding
-  PADDING)=. DELIMITERS is a cons =(LEFT . RIGHT)= of strings, or
-  a function that returns one. PADDING is nil, =t= for a space or lines of
-  their own, as for =(=, or =linewise= for lines of their own only, as for
-  HTML tags. For a Markdown code fence:
+- =:delimiters= :: what =ms= and =mr= insert. Give a cons =(LEFT . RIGHT)= of
+  strings or a function of no arguments that returns one. Without this
+  property the key character goes on both sides, even if the key has
+  a source for a different pair.
 
-  #+begin_src emacs-lisp
-  (add-hook 'markdown-mode-hook
-            (lambda ()
-              (push '(?` ("```" . "```") :padding linewise)
-                    hel-surround-delimiters)))
-  #+end_src
+- =:padding= :: the whitespace between a delimiter and the text. Use =nil= for
+  none, =t= for a space or lines of their own (as for =(=), or =linewise= for
+  lines of their own only (as for HTML tags). =md= also uses =t= to remove the
+  blanks inside the pair; =mr= keeps its layout.
 
-The quickest way to add a pair is a function that returns the four
-positions of the two delimiters around point:
+- =:source= :: what =mi=, =ma=, =md= and =mr= find. Give one source or a list of
+  sources. Each takes a search position and returns a pair producer or nil.
+  The first to return a producer wins. If all decline, there is no producer.
+  If the property is nil or omitted, the key pairs with itself, as the stars
+  of =*bold*=.
+
+To change what backtick inserts in Markdown without changing its lookup:
+
+#+begin_src emacs-lisp
+(add-hook 'markdown-mode-hook
+          (lambda ()
+            (let ((spec (copy-sequence (alist-get ?` hel-surround-alist))))
+              (setf (plist-get spec :delimiters) '("```" . "```")
+                    (plist-get spec :padding) 'linewise)
+              (push (cons ?` spec) hel-surround-alist))))
+#+end_src
+
+The quickest way to add a pair is a function that returns the four positions
+of the two delimiters around point:
 
 #+begin_src emacs-lisp
 (defun my-latex-env-bounds ()
@@ -84,19 +93,24 @@ positions of the two delimiters around point:
 
 (add-hook 'latex-mode-hook
           (lambda ()
-            (push (list ?e (hel-function-pair-source #'my-latex-env-bounds))
-                  hel-pair-sources)))
+            (push `(?e :source ,(hel-surround-function-source #'my-latex-env-bounds))
+                  hel-surround-alist)))
 #+end_src
 
-For two strings, such as =<<= and =>>=, use ~hel-delimiter-pair-source~:
+For two strings, such as =<<= and =>>=, use ~hel-surround-raw-search-source~:
 
 #+begin_src emacs-lisp
-(push (list ?q (hel-delimiter-pair-source "<<" ">>" :balanced t))
-      hel-pair-sources)
+(push `(?q :delimiters ("<<" . ">>")
+           :source ,(hel-surround-raw-search-source "<<" ">>" :balanced t))
+      hel-surround-alist)
 #+end_src
 
-~hel-surround-alist~ is obsolete. Hel still reads it for one release, and
-an element there wins over both variables above.
+To migrate an entry with =:insert= and =:remove=, put the insertion strings or
+function in =:delimiters=. Wrap the lookup strings in
+~hel-surround-raw-search-source~ (with any =:regexp= or =:balanced= options), or
+the lookup function in ~hel-surround-function-source~, and use that source as
+=:source=. To put delimiters on their own lines for a linewise selection, use
+=:padding linewise= with delimiter strings without newlines.
 
 * Variables
 ** Regex Settings

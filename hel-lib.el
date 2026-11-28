@@ -115,18 +115,6 @@ selection of an empty line stays a line selection."
   (goto-char (prog1 (marker-position (mark-marker))
                (set-marker (mark-marker) (point)))))
 
-(defun hel-bolp ()
-  "Like `bolp' but consider visual lines when `visual-line-mode' is enabled."
-  (if visual-line-mode
-      (= (point) (hel-line-begin))
-    (bolp)))
-
-(defun hel-line-boundary-p (direction)
-  "Return non-nil if point is at the edge of its line in DIRECTION.
-The edge is the end of the line when DIRECTION is positive, and the
-beginning of the line when it is negative."
-  (if (< direction 0) (bolp) (eolp)))
-
 (defsubst hel-sign (num)
   "Return the sign of NUM as -1, 0, or 1."
   (cond ((< num 0) -1)
@@ -140,23 +128,6 @@ beginning of the line when it is negative."
 (defsubst hel-clamp (min-val val max-val)
   "Return VAL clamped to the range [MIN-VAL, MAX-VAL]."
   (max min-val (min val max-val)))
-
-(cl-defun hel-looking-at (string &optional (direction 1) regexp?)
-  "Return non-nil if the text next to point in DIRECTION matches STRING.
-With DIRECTION 1 the text after point must match STRING, and with -1 the text
-before point. STRING is literal text, or a regexp when REGEXP? is non-nil.
-
-When REGEXP? is non-nil this function modifies the match data
-that `match-beginning', `match-end' and `match-data' access."
-  (if regexp?
-      (if (< 0 direction)
-          (looking-at string)
-        (looking-back string (line-beginning-position)))
-    ;; literall
-    (let* ((begin (point))
-           (end (+ begin (* (length string) direction))))
-      (and (<= (point-min) end (point-max))
-           (string-equal (buffer-substring-no-properties begin end) string)))))
 
 (defun hel-string-ends-with-newline (string)
   "Return t if STRING ends with newline character."
@@ -173,21 +144,18 @@ that `match-beginning', `match-end' and `match-data' access."
   "Return the range between positions A and B, which can come in any order."
   (cons (min a b) (max a b)))
 
-(defun hel-range-length (range)
-  "Return the length of RANGE: a (BEGIN . END) pair."
-  (- (cdr range) (car range)))
+(cl-defun hel-range-length ((begin . end))
+  "Return the length of a (BEGIN . END) range."
+  (- end begin))
 
 (defun hel-range-strictly-inside-p (inner outer)
   "Return non-nil if the range OUTER holds the range INNER and is larger."
   (and (<= (car outer) (car inner) (cdr inner) (cdr outer))
        (not (equal inner outer))))
 
-(defun hel-range-holds-char-p (range pos)
-  "Return non-nil if RANGE holds the character at POS.
-That is, POS lies in RANGE and is not its end. RANGE is a (BEGIN . END)
-pair."
-  (and (<= (car range) pos)
-       (< pos (cdr range))))
+(cl-defun hel-char-in-range-p (pos (begin . end))
+  "Return non-nil if the char at POS is inside (BEGIN . END) half-opened range."
+  (and (<= begin pos) (< pos end)))
 
 (defun hel-char-range (pos)
   "Return the range of the character at POS.
@@ -382,6 +350,45 @@ after all elements whose key equals VALUE. VECTOR must be sorted by KEY
 in ascending order. Return (length VECTOR) when there is no such index."
   (hel-partition-index vector (lambda (x) (< value (funcall key x)))))
 
+;;; Search
+
+(defun hel-match-bounds-at (string pos &optional limits regexp?)
+  "Return the bounds of a STRING match containing the char at POS, or nil.
+STRING is literal text, or a regexp pattern when REGEXP? is non-nil.
+The result is a (BEGIN . END) pair; empty matches are rejected.
+LIMITS is a (BEGIN . END) pair within which the whole match must fit,
+or nil for the accessible buffer.
+
+When REGEXP? is non-nil this function modifies the match data
+that `match-beginning', `match-end' and `match-data' access."
+  (unless limits
+    (setq limits (cons (point-min) (point-max))))
+  (when (hel-char-in-range-p pos limits)
+    (save-excursion
+      (-let [(begin . end) limits]
+        (goto-char pos)
+        (if regexp?
+            (progn
+              (goto-char begin)
+              ;; Search forward so a variable-length regexp is not truncated
+              ;; at POS, as it would be in a backward search from POS.
+              (cl-loop for match = (when (and (< (point) end)
+                                              (re-search-forward string end t)
+                                              (< (match-beginning 0) (match-end 0)))
+                                     (cons (match-beginning 0) (match-end 0)))
+                       while (and match (<= (car match) pos))
+                       when (hel-char-in-range-p pos match)
+                       return match))
+          (let ((len (length string)))
+            (->> (number-sequence (max begin (1+ (- pos len)))
+                                  pos)
+                 (-some (lambda (start)
+                          (when (and (<= (+ start len) end)
+                                     (string-equal
+                                      (buffer-substring-no-properties start (+ start len))
+                                      string))
+                            (cons start (+ start len))))))))))))
+
 ;;; Selection object
 ;;
 ;; Emacs represents the selection with two positions, `point' and the `mark',
@@ -554,10 +561,10 @@ that `hel-selection' returns, and is the selection by default."
 
 (cl-defun hel-selection-head (&optional (selection (hel-selection)))
   "Return the position of the head character of SELECTION.
-The head character is the character that the cursor covers: the last
-character of a forward selection, and the first character otherwise,
-which for a bare cursor is the character after point.  SELECTION is
-\((BEGIN . END) DIRECTION), as `hel-selection' returns it."
+The head character is the character that the cursor covers: the last character
+of a forward selection, and the first character otherwise, which for a bare
+cursor is the character after point. SELECTION is \((BEGIN . END) DIRECTION),
+as `hel-selection' returns it."
   (-let [((begin . end) dir) selection]
     (if (and dir (< 0 dir))
         (1- end)
@@ -591,11 +598,11 @@ point, or nil when that character is a newline or when there is none.
 The result keeps the direction of SELECTION. When it is one character long it
 has no direction, like every selection of one character. SELECTION has the form
 that `hel-selection' returns."
-  (-when-let* ((bounds (hel-selection-nonempty-bounds selection))
-               (trimmed (or (hel-trim-whitespace-from-range bounds)
-                            bounds)))
-    (list trimmed (and (< 1 (hel-range-length trimmed))
-                       (hel-selection-direction selection)))))
+  (if-let* ((bounds (hel-selection-nonempty-bounds selection))
+            (trimmed (hel-trim-whitespace-from-range bounds)))
+      (list trimmed (if (< 1 (hel-range-length trimmed))
+                        (hel-selection-direction selection)))
+    selection))
 
 (cl-defun hel-selection-nonempty-bounds (&optional (selection (hel-selection)))
   "Return the bounds of SELECTION, or of the character before it when empty.
@@ -647,6 +654,80 @@ selection by default."
 The cursor character is the character after POS."
   (deactivate-mark)
   (goto-char pos))
+
+;;; Selection history
+
+(cl-defstruct (hel--selection-history-step
+               (:constructor hel--selection-history-step-create
+                             (selection &optional repeat-state))
+               (:copier nil))
+  "A step in the selection history."
+  (selection nil :documentation "The value returned by `hel-selection'.")
+  (repeat-state nil :documentation "State for repeating from this step."))
+
+(defun hel--sync-selection-history (selection)
+  "Sync the latest step of the history with SELECTION.
+If the bounds match, record SELECTION so that shrink restores its direction
+even after an exchange of point and mark. Keep the repeat state attached
+to those bounds. If the bounds differ, forget the history because it does
+not describe SELECTION."
+  (when-let* ((step (car hel-selection-history)))
+    (if (and (hel--selection-history-step-p step)
+             (equal (hel-selection-bounds
+                     (hel--selection-history-step-selection step))
+                    (hel-selection-bounds selection)))
+        (setf (hel--selection-history-step-selection step) selection)
+      (setq hel-selection-history nil))))
+
+(defun hel--selection-history-start ()
+  "Return the selection before the first step, or nil without history."
+  (-some-> (-last-item hel-selection-history)
+    (hel--selection-history-step-selection)))
+
+(defun hel--selection-history-repeat-state ()
+  "Return the repeat state of the latest step, or nil if none was recorded."
+  (-some-> (car hel-selection-history)
+    (hel--selection-history-step-repeat-state)))
+
+(defun hel--record-selection (before &optional repeat-state)
+  "Record the current selection with optional REPEAT-STATE.
+BEFORE is the selection before this step, as returned by `hel-selection'.
+If there is no history yet, record BEFORE as its starting selection."
+  (unless hel-selection-history
+    (push (hel--selection-history-step-create before)
+          hel-selection-history))
+  (push (hel--selection-history-step-create (hel-selection) repeat-state)
+        hel-selection-history))
+
+(defun hel--restore-previous-selection ()
+  "Restore the previous selection and return t, or nil without history.
+At the starting selection, clear the history because there is no earlier step."
+  (when hel-selection-history
+    (pop hel-selection-history)
+    (->> hel-selection-history
+         (-first-item)
+         (hel--selection-history-step-selection)
+         (apply #'hel-select))
+    (unless (cdr hel-selection-history)
+      (setq hel-selection-history nil))
+    t))
+
+(defun hel--select-step (before range side &optional repeat-state)
+  "Select RANGE as the next step of a chain of selections.
+Point goes to the end of RANGE that SIDE gives, and the old point goes to
+the mark ring. Record the new selection with optional REPEAT-STATE.
+BEFORE is the selection before this step, as returned by `hel-selection'.
+
+When RANGE has the same bounds as BEFORE, skip it so shrink does not
+have to pass through a duplicate step. At a bare cursor, record the
+step even if the bounds match, so a repeated key can go on from the
+object selected there."
+  (when (or (hel-bare-cursor-p before)
+            (not (equal range (hel-selection-bounds before))))
+    (hel-push-point)
+    (hel-select range side)
+    (hel--record-selection before repeat-state)
+    (hel-reveal-point-when-on-top)))
 
 ;;; Motions
 
@@ -768,6 +849,12 @@ Return nil if nothing remains."
         (cons begin end))))
 
 ;;; Lines
+
+(defun hel-line-boundary-p (direction)
+  "Return non-nil if point is at the edge of its line in DIRECTION.
+The edge is the end of the line when DIRECTION is positive, and the
+beginning of the line when it is negative."
+  (if (< direction 0) (bolp) (eolp)))
 
 (cl-defun hel-visible-line-bounds (&optional (pos (point)))
   "Return the bounds of the visible logical line at POS, with its line end.
@@ -908,6 +995,20 @@ selection by default."
          (not (hel-bare-cursor-p selection))
          (= begin (hel-line-begin begin))
          (= end (hel-line-begin end)))))
+
+(defun hel-least-indentation (begin end)
+  "Return the least indentation of the lines from BEGIN to END.
+Blank lines do not count. Return 0 when every line is blank."
+  (save-excursion
+    (goto-char begin)
+    (let ((least most-positive-fixnum))
+      (while (< (point) end)
+        (unless (looking-at-p "[ \t]*$")
+          (setq least (min least (current-indentation))))
+        (forward-line 1))
+      (if (= least most-positive-fixnum)
+          0
+        least))))
 
 ;;; Mark-ring
 

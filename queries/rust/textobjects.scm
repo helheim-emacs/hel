@@ -96,4 +96,6 @@
 ] @comment
 
 ; The strings, for the quote keys of the pair commands, such as mi".
-[(string_literal) (raw_string_literal)] @string
+(string_literal) @string
+(raw_string_literal
+  (string_content)? @_string_body) @string
