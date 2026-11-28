@@ -1050,15 +1050,24 @@ stays selected.  A selection of one line has the cursor at its start."
           (hel-select (-last-item ranges) 1))))))
 
 ;; _
-(hel-define-command hel-trim-whitespace-from-selection ()
-  "Trim the whitespace from both ends of the selection.
-A bare cursor, and a selection of whitespace only, stay as they are."
+(hel-define-command hel-trim-whitespace-from-selection (selection)
+  "Trim whitespace from both ends of SELECTION and return it.
+Leave a bare cursor in place so it keeps its cursor character.
+Keep a selection made only of whitespace, since trimming it would
+leave nothing selected.
+
+SELECTION has the form returned by `hel-selection'.
+When called interactively, trim the current selection."
   :multiple-cursors t
-  (interactive)
-  (-let [(selection &as range dir) (hel-selection)]
-    (unless (hel-bare-cursor-p selection)
-      (-some-> (hel-trim-whitespace-from-range range)
-        (hel-select dir)))))
+  (interactive (list (hel-selection)))
+  (if-let* (((not (hel-bare-cursor-p selection)))
+            (bounds (hel-selection-bounds selection))
+            (trimmed-bounds (hel-trim-whitespace-from-range bounds))
+            ((not (equal trimmed-bounds bounds))))
+      (progn
+        (hel-select trimmed-bounds (hel-selection-direction selection))
+        (hel-selection))
+    selection))
 
 ;; &
 (hel-define-command hel-align-selections ()
@@ -1742,7 +1751,7 @@ COUNT is ignored: quotes do not nest."
   :multiple-cursors t
   :merge-selections t
   (interactive "p")
-  (hel-mark-pair ?\" :inner count))
+  (hel-surround-select-pair ?\" :inner count))
 
 ;; ma"
 (hel-define-command hel-mark-a-double-quoted (count)
@@ -1751,7 +1760,7 @@ COUNT is ignored: quotes do not nest."
   :multiple-cursors t
   :merge-selections t
   (interactive "p")
-  (hel-mark-pair ?\" :around count))
+  (hel-surround-select-pair ?\" :around count))
 
 ;; mi'
 (hel-define-command hel-mark-inner-single-quoted (count)
@@ -1760,7 +1769,7 @@ COUNT is ignored: quotes do not nest."
   :multiple-cursors t
   :merge-selections t
   (interactive "p")
-  (hel-mark-pair ?' :inner count))
+  (hel-surround-select-pair ?' :inner count))
 
 ;; ma'
 (hel-define-command hel-mark-a-single-quoted (count)
@@ -1769,7 +1778,7 @@ COUNT is ignored: quotes do not nest."
   :multiple-cursors t
   :merge-selections t
   (interactive "p")
-  (hel-mark-pair ?' :around count))
+  (hel-surround-select-pair ?' :around count))
 
 ;; mi`
 (hel-define-command hel-mark-inner-back-quoted (count)
@@ -1778,7 +1787,7 @@ COUNT is ignored: quotes do not nest."
   :multiple-cursors t
   :merge-selections t
   (interactive "p")
-  (hel-mark-pair ?` :inner count))
+  (hel-surround-select-pair ?` :inner count))
 
 ;; ma`
 (hel-define-command hel-mark-a-back-quoted (count)
@@ -1787,7 +1796,7 @@ COUNT is ignored: quotes do not nest."
   :multiple-cursors t
   :merge-selections t
   (interactive "p")
-  (hel-mark-pair ?` :around count))
+  (hel-surround-select-pair ?` :around count))
 
 ;; mi( mi)
 (hel-define-command hel-mark-inner-paren (count)
@@ -1798,7 +1807,7 @@ pairs outward."
   :multiple-cursors t
   :merge-selections t
   (interactive "p")
-  (hel-mark-pair ?\( :inner count))
+  (hel-surround-select-pair ?\( :inner count))
 
 ;; ma( ma)
 (hel-define-command hel-mark-a-paren (count)
@@ -1808,7 +1817,7 @@ COUNT - 1 pairs outward."
   :multiple-cursors t
   :merge-selections t
   (interactive "p")
-  (hel-mark-pair ?\( :around count))
+  (hel-surround-select-pair ?\( :around count))
 
 ;; mi[ mi]
 (hel-define-command hel-mark-inner-bracket (count)
@@ -1819,7 +1828,7 @@ COUNT - 1 pairs outward."
   :multiple-cursors t
   :merge-selections t
   (interactive "p")
-  (hel-mark-pair ?\[ :inner count))
+  (hel-surround-select-pair ?\[ :inner count))
 
 ;; ma[ ma]
 (hel-define-command hel-mark-a-bracket (count)
@@ -1829,7 +1838,7 @@ COUNT - 1 pairs outward."
   :multiple-cursors t
   :merge-selections t
   (interactive "p")
-  (hel-mark-pair ?\[ :around count))
+  (hel-surround-select-pair ?\[ :around count))
 
 ;; mi{ mi}
 (hel-define-command hel-mark-inner-curly (count)
@@ -1840,7 +1849,7 @@ COUNT - 1 pairs outward."
   :multiple-cursors t
   :merge-selections t
   (interactive "p")
-  (hel-mark-pair ?{ :inner count))
+  (hel-surround-select-pair ?{ :inner count))
 
 ;; ma{ ma}
 (hel-define-command hel-mark-a-curly (count)
@@ -1850,7 +1859,7 @@ COUNT - 1 pairs outward."
   :multiple-cursors t
   :merge-selections t
   (interactive "p")
-  (hel-mark-pair ?{ :around count))
+  (hel-surround-select-pair ?{ :around count))
 
 ;; mi< mi>
 (hel-define-command hel-mark-inner-angle (count)
@@ -1861,7 +1870,7 @@ COUNT - 1 pairs outward."
   :multiple-cursors t
   :merge-selections t
   (interactive "p")
-  (hel-mark-pair ?< :inner count))
+  (hel-surround-select-pair ?< :inner count))
 
 ;; ma< ma>
 (hel-define-command hel-mark-an-angle (count)
@@ -1871,30 +1880,31 @@ COUNT - 1 pairs outward."
   :multiple-cursors t
   :merge-selections t
   (interactive "p")
-  (hel-mark-pair ?< :around count))
+  (hel-surround-select-pair ?< :around count))
 
-;; mim mb
+;; mib mb
 (hel-define-command hel-mark-inner-closest-pair (count)
   "Select the text inside the closest brackets around the cursor.
-The brackets are parentheses, square brackets or curly brackets,
-whichever lie closest. The whitespace at the edges of the text stays
-out. A repeated key selects inside the next brackets outward, and COUNT
-goes COUNT - 1 pairs outward."
+Use the buffer's syntax to find the brackets.
+At a bare cursor, choose the smallest pair containing its character.
+Leave out whitespace that pads the brackets. A repeated key selects
+inside the next pair outward, and COUNT goes COUNT - 1 pairs outward."
   :multiple-cursors t
   :merge-selections t
   (interactive "p")
-  (hel-mark-pair ?m :inner count))
+  (hel-surround-select-pair ?b :inner count))
 
-;; mam
+;; mab
 (hel-define-command hel-mark-around-closest-pair (count)
   "Select the closest brackets around the cursor, with the text inside.
-The brackets are parentheses, square brackets or curly brackets,
-whichever lie closest. A repeated key selects the next brackets
-outward, and COUNT goes COUNT - 1 pairs outward."
+Use the buffer's syntax to find the brackets.
+At a bare cursor, choose the smallest pair containing its character.
+A repeated key selects the next pair outward, and COUNT goes COUNT - 1
+pairs outward."
   :multiple-cursors t
   :merge-selections t
   (interactive "p")
-  (hel-mark-pair ?m :around count))
+  (hel-surround-select-pair ?b :around count))
 
 (defun hel--last-command-char ()
   "Return the character of the last key that ran the command, or nil."
@@ -1904,27 +1914,27 @@ outward, and COUNT goes COUNT - 1 pairs outward."
 
 ;; mi* and the other characters
 (hel-define-command hel-mark-inner-surround (count)
-  "Select the text between two characters of the last key, as `*' in `mi*'.
-The key finds its pair through `hel-pair-sources'. A character without
-sources pairs with itself. COUNT goes COUNT - 1 pairs outward when the
+  "Select the text inside the pair named by the last key.
+The key finds its pair through `hel-surround-alist'. A character without
+a source pairs with itself. COUNT goes COUNT - 1 pairs outward when the
 pairs nest."
   :multiple-cursors t
   :merge-selections t
   (interactive "p")
   (when-let* ((char (hel--last-command-char)))
-    (hel-mark-pair char :inner count)))
+    (hel-surround-select-pair char :inner count)))
 
 ;; ma* and the other characters
 (hel-define-command hel-mark-a-surround (count)
-  "Select the text between two characters of the last key, with them.
-The key is the last character typed, as `*' in `ma*', and it finds its
-pair through `hel-pair-sources'. A character without sources pairs with
-itself. COUNT goes COUNT - 1 pairs outward when the pairs nest."
+  "Select the pair named by the last key, including its delimiters.
+The key finds its pair through `hel-surround-alist'. A character without
+a source pairs with itself. COUNT goes COUNT - 1 pairs outward when the
+pairs nest."
   :multiple-cursors t
   :merge-selections t
   (interactive "p")
   (when-let* ((char (hel--last-command-char)))
-    (hel-mark-pair char :around count)))
+    (hel-surround-select-pair char :around count)))
 
 ;;;; Expand selection
 
@@ -2026,7 +2036,7 @@ selection."
 ;; ms
 (hel-define-command hel-surround ()
   (format "Enclose the selection with the delimiters of a key.
-Read the key, see `hel-surround-delimiters'. A bare cursor encloses the
+Read the key, see `hel-surround-alist'. A bare cursor encloses the
 character under it.
 
 Left brackets — `(', `[', `{' — add a space between each bracket and the
@@ -2043,7 +2053,7 @@ selection (made with %s), the tags go on lines of their own.
 In a programming mode the new lines are indented by the rules of the
 mode. In other modes the region keeps its indentation, and the new lines
 take the least indentation of the region."
-          (propertize "m s t" 'face 'help-key-binding)
+          (propertize "m s x" 'face 'help-key-binding)
           (propertize "x" 'face 'help-key-binding))
   :multiple-cursors t
   (interactive)
@@ -2051,35 +2061,44 @@ take the least indentation of the region."
               ((not (hel-selection-empty-p selection)))
               (key (read-char "Surround: " t)))
     (-let* (((delimiters . padding) (hel-surround--delimiters key))
-            (linewise? (and padding (hel-line-selection-p selection))))
-      (unless (or linewise? (hel-bare-cursor-p selection))
-        (hel-trim-whitespace-from-selection))
-      (-let [(begin . end) (hel-selection-bounds)]
-        (hel-save-selection
-          (hel-surround-wrap begin end delimiters padding linewise?))))
+            (linewise? (and padding
+                            (hel-line-selection-p selection)))
+            ((begin . end) (if linewise?
+                               (hel-selection-bounds selection)
+                             ;; else
+                             (->> selection
+                                  (hel-trim-whitespace-from-selection)
+                                  (hel-selection-bounds)))))
+      (hel-save-selection
+        (hel-surround-wrap begin end delimiters padding linewise?)))
     (hel-extend-selection -1)))
 
 ;; md
 (hel-define-command hel-surround-delete ()
-  (format "Delete the pair of delimiters around point.
-Read the key of the pair, see `hel-pair-sources'. A delimiter alone on
-its line goes with its line, and a programming mode then indents the
-text again. A left bracket also deletes the spaces inside the brackets,
-and a right bracket deletes only the brackets.
+  (format "Delete the pair of delimiters at the cursor.
+Read the key of the pair, see `hel-surround-alist'. A delimiter alone on its
+line goes with its line, and a programming mode then indents the text again.
+A left bracket also deletes the spaces inside the brackets, and a right bracket
+deletes only the brackets.
 
-%s -- delete an HTML tag: type “div​” and the enclosing <div class=\"box\">
-and </div> tags are deleted. An empty name deletes the nearest
-enclosing tags."
-          (propertize "m d t" 'face 'help-key-binding))
+%s -- delete an HTML tag: type “div​” and the enclosing
+
+  <div class=\"box\">
+    ....
+  </div>
+
+will be removed. An empty prompt deletes the nearest enclosing tag."
+          (propertize "m d x" 'face 'help-key-binding))
   :multiple-cursors t
   (interactive)
   (when-let* ((char (read-char "Delete pair: " t))
-              (producer (hel-pair-producer char (point)))
-              (pair (hel-pair-at producer (point))))
+              (pos (hel-selection-head))
+              (producer (hel-surround-pair-producer char pos))
+              (pair (hel-surround-pair-at producer pos)))
     (let* ((pair (hel-surround-widen pair (hel-surround--padding char)))
            (lines? (hel--pair-on-own-lines-p pair))
-           (text-begin (copy-marker (hel-pair-open-end pair)))
-           (text-end (copy-marker (hel-pair-close-begin pair)))
+           (text-begin (copy-marker (hel-surround-pair-open-end pair)))
+           (text-end (copy-marker (hel-surround-pair-close-begin pair)))
            (deactivate-mark nil))
       (hel-surround-replace pair '("" . ""))
       (when (and lines? (derived-mode-p 'prog-mode))
@@ -2089,25 +2108,26 @@ enclosing tags."
 
 ;; mr
 (hel-define-command hel-surround-change ()
-  (format "Replace the pair of delimiters around point with another pair.
-Read the key of the old pair, see `hel-pair-sources', then the key of the
-new one, see `hel-surround-delimiters'. Only the delimiters change: the
-spaces and the line breaks between them and the text stay.
+  (format "Replace the pair of delimiters at the cursor.
+Read the key of the pair, then the replacement key or tag name; see
+`hel-surround-alist'. Only the delimiters change: the spaces and line
+breaks between them and the text stay.
 
-%s -- replace one HTML tag with another. An empty tag name replaces
-the nearest enclosing tags."
-          (propertize "m r t" 'face 'help-key-binding))
+%s -- replace one HTML tag with another. Leave the old tag name empty
+to replace the nearest enclosing tags regardless of their name."
+          (propertize "m r x" 'face 'help-key-binding))
   :multiple-cursors t
   (interactive)
   (when-let* ((char (read-char "Replace pair: " t))
-              (producer (hel-pair-producer char (point)))
-              (pair (hel-pair-at producer (point))))
-    (let ((delimiters (if (eq char ?t)
-                          (hel-surround-read-tag "With tag: ")
-                        (car (hel-surround--delimiters
-                              (read-char "With pair: " t))))))
-      (hel-save-selection
-        (hel-surround-replace pair delimiters)))))
+              (pos (hel-selection-head))
+              (producer (hel-surround-pair-producer char pos))
+              (pair (hel-surround-pair-at producer pos))
+              (delimiters (pcase char
+                            (?x (hel-surround-read-tag "With tag: "))
+                            (_ (-> (read-char "With pair: " t)
+                                   (hel-surround--delimiters)
+                                   (car))))))
+    (hel-save-selection (hel-surround-replace pair delimiters))))
 
 ;;; Window navigation
 

@@ -18,7 +18,7 @@
   expects. ~hel-treesit-nodes-hull~ returns the smallest range that holds
   a list of tree-sitter nodes.
 
-- =mst=, =mdt=, =mrt= — surround functionality for XML/HTML tags.
+- =msx=, =mdx=, =mrx= — surround functionality for XML/HTML tags.
 
 - Structural selection in every buffer, with the keys of ~hel-paredit~ and
   Helix. In tree-sitter modes the commands walk the syntax tree. In other
@@ -63,22 +63,31 @@
   commas in parentheses. So they work on Emacs 29 and 30 and in modes
   without a parser. Lisp modes have no such arguments.
 
-- =mb= / =mim= and =mam= select inside and around the closest brackets:
-  parentheses, square brackets or curly brackets, whichever lie closest, as
-  =mim= in Helix. =mdm= and =mrm= delete and replace them.
+- =mb= / =mib= and =mab= select inside and around the innermost brackets
+  recognized by the buffer's syntax. =mdb= and =mrb= delete and replace them.
+  =msb= wraps with parentheses.
+
+- =mq= / =miq= and =maq= select inside and around the innermost quote,
+  including the mode's native strings. =mdq= and =mrq= delete and replace
+  it. =msq= wraps with double quotes.
 
 - A repeated =mi(=, =ma(= and the other bracket keys select the next brackets
   outward, and a count goes that many brackets outward. =M-i= returns to the
   selection before.
 
-- Pairs of delimiters have an API. ~hel-pair-sources~ maps a key character
-  to the producers of its pairs, and ~hel-surround-delimiters~ to what
-  =ms= inserts and to its padding. ~hel-function-pair-source~ makes a pair from a function that
-  returns four positions, and ~hel-delimiter-pair-source~ from two strings.
-  ~hel-pair-at~ and ~hel-pair-parent~ find a ~hel-pair~, and
-  ~hel-mark-pair~ selects one.
+- Pairs of delimiters have an API. ~hel-function-pair-source~ makes a
+  source from a function that returns four positions, and
+  ~hel-delimiter-pair-source~ from two strings. ~hel-pair-at~ and
+  ~hel-pair-parent~ find a ~hel-pair~, and ~hel-mark-pair~ selects one.
 
 ** Changed
+- Pairs with distinguishable delimiters contain the cursor character,
+  including the delimiters. A space between sibling pairs selects the
+  enclosing pair, if any, rather than the one before it.
+
+- Two-string pair searches default to the enclosing defun or paragraph.
+  A producer can still set its own limits or search the whole buffer.
+
 - =p= and =P= on the line selection of one empty line, which =x= makes,
   put the text into that line as into a gap between paragraphs: one empty
   line stays above the text and one below. The text loses the newlines at
@@ -296,10 +305,13 @@
   and a linewise =ms= puts the delimiter lines at the least indentation of
   the text.
 
-- ~hel-surround-alist~ is obsolete. Use ~hel-pair-sources~ and
-  ~hel-surround-delimiters~. For one release Hel still reads the old
-  variable, and its elements win over the new ones. Its default value is
-  empty.
+- *Breaking:* ~hel-surround-alist~ takes =:delimiters=, =:padding= and
+  =:source= (one source or a list tried in order). It replaces both
+  ~hel-pair-sources~ and ~hel-surround-delimiters~. Migrate =:insert= to
+  =:delimiters=, and =:remove= to =:source= through ~hel-delimiter-pair-source~ or
+  ~hel-function-pair-source~. Use =:padding linewise= rather than embedding
+  newlines to put delimiters on their own lines. Lookup and insertion
+  each fall back to the literal key independently.
 
 - ~hel-surround-4-bounds-at-point~, ~hel-bounds-of-brackets-at-point~,
   ~hel-4-bounds-of-brackets-at-point~, ~hel-bounds-of-quoted-at-point~,
@@ -459,6 +471,9 @@
   the one before it.
 
 ** Fixed
+- =md= and =mr= look up the pair at the cursor character of a forward
+  selection, not at the character after the selection.
+
 - =C-p= with several cursors gives each cursor the shape of its own paste.
   It took the shape of the last cursor, so a line pasted at the main
   cursor could lose its newline.

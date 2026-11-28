@@ -328,30 +328,6 @@ and which for all."
   "List of minor-modes that will be temporarily disabled while there are more
 then one cursor in the buffer.")
 
-(defvar-local hel-surround-alist nil
-  "Alist of (KEY . SPEC) elements for the surround commands.
-This variable is obsolete. Use `hel-pair-sources' for what `md' and `mr'
-find, and `hel-surround-delimiters' for what `ms' and `mr' insert. An
-element of this alist wins over both of them.
-
-KEY is a character. SPEC is a plist:
-
-`:insert'    A cons (LEFT . RIGHT) of the strings that `ms' inserts, or
-             a function that returns one.
-
-`:remove'    A cons (LEFT . RIGHT) of the strings around the text that
-             `md' deletes, or a function that returns the four positions
-             (LEFT-START LEFT-END RIGHT-START RIGHT-END) of the two
-             delimiters around point.
-
-`:regexp'    When non-nil, LEFT and RIGHT of `:remove' are regexps.
-
-`:balanced'  When non-nil, the nested pairs of LEFT and RIGHT are skipped.")
-
-(make-obsolete-variable 'hel-surround-alist
-                        "use `hel-pair-sources' and `hel-surround-delimiters'."
-                        "0.14.0")
-
 (defcustom hel-search-initial-delay 0.25
   "Seconds to wait before beginning to lazily highlight all matches.
 This setting only has effect when the search string is shorter than

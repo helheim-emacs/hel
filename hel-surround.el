@@ -27,19 +27,17 @@
 ;;
 ;; Pairs of delimiters: brackets, quotes, HTML tags and any two strings.
 ;;
-;; A pair is a value, `hel-pair': the start and the end of the opening
-;; delimiter and of the closing one. A /pair producer/ finds the pairs of
-;; one kind of delimiter. It answers two questions: which pair is at
-;; a position (`hel-pair-at'), and which pair lies around a pair
-;; (`hel-pair-parent'). Every command over pairs is an algorithm over these
-;; two operations: `mi(' and `ma(' select a pair and walk outward with
-;; a count, `md' deletes the two delimiters and `mr' replaces them.
+;; A pair is a value, `hel-surround-pair': the start and the end of the opening
+;; delimiter and of the closing one. A *pair producer* finds the pairs
+;; of one or more kinds of delimiter. The producer finds the pair at a
+;; position, finds its parent, and gives the bounds of its inner text.
+;; The commands use those operations to select a pair, walk outward with
+;; a count, or delete or replace the delimiters.
 ;;
-;; `hel-pair-sources' maps a key character to the sources of its producer,
-;; as `hel-thing-sources' does for a thing. `hel-surround-delimiters' maps
-;; a key character to the delimiters that `ms' and `mr' insert, and to their
-;; padding. `ms' wraps a text with `hel-surround-wrap', and `md' and `mr'
-;; change a pair with `hel-surround-replace'.
+;; `hel-surround-alist' gives each key an independent rule for finding
+;; a pair and for inserting its delimiters, and a rule for padding.
+;; `ms' wraps text with `hel-surround-wrap', and `md' and `mr' change a
+;; pair with `hel-surround-replace'.
 ;;
 ;;; Code:
 
@@ -51,246 +49,223 @@
 (require 'hel-lib)
 (require 'hel-text-objects)
 
-;;; The pair
+;;; The pair object
 
-(cl-defstruct (hel-pair
-               (:constructor hel-pair-create
-                             (open-begin open-end close-begin close-end))
+(cl-defstruct (hel-surround-pair
+               (:constructor hel-surround-pair-create ( open-begin open-end
+                                                        close-begin close-end))
                (:copier nil))
   "Two delimiters around a text.
-Two pairs with the same four positions are the same pair."
+Two pairs with the same four positions are equal each other."
   (open-begin  nil :documentation "The start of the opening delimiter.")
   (open-end    nil :documentation "The end of the opening delimiter.")
   (close-begin nil :documentation "The start of the closing delimiter.")
   (close-end   nil :documentation "The end of the closing delimiter."))
 
-(defun hel-pair-outer-bounds (pair)
-  "Return the bounds of PAIR with its delimiters."
-  (cons (hel-pair-open-begin pair) (hel-pair-close-end pair)))
+(defun hel-surround-pair-outer-bounds (pair)
+  "Return the bounds of PAIR with its delimiters.
+PAIR is `hel-surround-pair' instance."
+  (cons (hel-surround-pair-open-begin pair)
+        (hel-surround-pair-close-end pair)))
 
-(defun hel-pair-inner-bounds (pair)
-  "Return the bounds of the text between the delimiters of PAIR."
-  (cons (hel-pair-open-end pair) (hel-pair-close-begin pair)))
+(defun hel-surround-pair-inner-bounds (pair)
+  "Return the bounds of the text between the delimiters of PAIR.
+PAIR is `hel-surround-pair' instance."
+  (cons (hel-surround-pair-open-end pair)
+        (hel-surround-pair-close-begin pair)))
 
-(defun hel-pair-padded (pair)
+(defun hel-surround-pair-padded (pair)
   "Return PAIR with the whitespace inside it added to its delimiters.
-The opening delimiter takes the whitespace after it, and the closing one
-the whitespace before it. When only whitespace lies between them, the
-opening delimiter stays as it is, and the closing one takes all the
-whitespace."
-  (-let (((begin . end) (or (hel-trim-whitespace-from-range
-                             (hel-pair-inner-bounds pair))
-                            (cons (hel-pair-open-end pair)
-                                  (hel-pair-open-end pair)))))
-    (hel-pair-create (hel-pair-open-begin pair) begin
-                     end (hel-pair-close-end pair))))
+PAIR is `hel-surround-pair' instance. The opening delimiter takes the whitespace
+after it, and the closing one the whitespace before it. When only whitespace
+lies between them, the opening delimiter stays as it is, and the closing one
+takes all the whitespace."
+  (-let (((begin . end) (or (-> (hel-surround-pair-inner-bounds pair)
+                                (hel-trim-whitespace-from-range))
+                            ;; empty range
+                            (cons (hel-surround-pair-open-end pair)
+                                  (hel-surround-pair-open-end pair)))))
+    (hel-surround-pair-create (hel-surround-pair-open-begin pair)
+                              begin end
+                              (hel-surround-pair-close-end pair))))
 
 ;;; The pair producer
 
-(cl-defgeneric hel-pair-at (producer pos)
-  "Return the pair that the cursor at POS is on, or nil.
-The cursor is on the character at POS. A pair that starts at POS wins,
-then a pair that ends at POS, then the innermost pair around POS. So in
-\"(foo)|(bar)\" the result is \"(bar)\", and in \"(a (b)| c)\" it is \"(b)\".
-The result always holds POS, its delimiters included.
+(cl-defgeneric hel-surround-pair-at (producer pos)
+  "Return the innermost pair of PRODUCER that contains the char at POS.
+Both delimiters belong to the pair, but the position after the last
+delimiter does not. Return nil when no pair contains that char.
 
-When both delimiters are the same text and nothing tells an opening one
-from a closing one, as for the stars of *bold*, a delimiter can belong to
-the pair on either side of it. Then the result is the pair around POS,
-and a cursor on a delimiter may find no pair.")
+When the delimiters are indistinguishable, as in *bold*, the pair uses
+the nearest delimiter on each side. A char on such a delimiter may
+therefore have no pair.")
 
-(cl-defgeneric hel-pair-parent (producer pair)
-  "Return the innermost pair of PRODUCER that holds PAIR and is larger.
-No pair of PRODUCER lies between PAIR and the result.
+(cl-defgeneric hel-surround-pair-parent (producer pair)
+  "Return the smallest pair that encloses PAIR.
+PRODUCER found PAIR. PAIR is `hel-surround-pair' instance.")
 
-By default, the parent is nil: the pairs of the producer do not nest.")
-
-(cl-defmethod hel-pair-parent (_producer _pair)
+(cl-defmethod hel-surround-pair-parent (_producer _pair)
+  "By default, return nil: pairs do not nest."
   nil)
 
-(cl-defgeneric hel-pair-text-bounds (producer pair)
-  "Return the bounds of the text that `mi' selects inside PAIR.
-PRODUCER found PAIR.
+(cl-defgeneric hel-surround-pair-text-bounds (producer pair)
+  "Return the bounds of the text that `mi' command selects inside PAIR.
+PRODUCER found PAIR. PAIR is `hel-surround-pair' instance.")
 
-By default, this is all the text between the delimiters.")
-
-(cl-defmethod hel-pair-text-bounds (_producer pair)
-  (hel-pair-inner-bounds pair))
+(cl-defmethod hel-surround-pair-text-bounds (_producer pair)
+  "By default, return all the text between the delimiters."
+  (hel-surround-pair-inner-bounds pair))
 
 ;;;; Searching the text for delimiters
 
-(defun hel--search-delimiter (string dir bound regexp?)
-  "Search for STRING in direction DIR, and return the far end of the match.
-Move point to that end. The match does not pass BOUND, so when point is
-already past BOUND, return nil. When REGEXP? is non-nil, STRING is
-a regexp, and the match data describe the match."
-  (unless (and bound (< (* dir (- bound (point))) 0))
-    (if regexp?
-        (re-search-forward string bound t dir)
-      (search-forward string bound t dir))))
+(cl-defstruct (hel-surround-text-pair-producer
+               (:constructor hel-surround-text-pair-producer-create)
+               (:copier nil))
+  "Search based producer that finds a pair of strings literal or regexps."
+  (left nil :documentation "The opening delimiter, a string.")
+  (right nil :documentation "The closing delimiter, a string.")
+  (regexp nil :documentation "\
+When non-nil, LEFT and RIGHT are regexps, and otherwise plain text.
+A delimiter must match non-empty text. Use non-overlapping patterns
+if the match bounds must agree in both search directions.")
+  (balanced nil :documentation "\
+When non-nil, the nested pairs of LEFT and RIGHT are skipped. The pairs
+then nest, and a pair has a parent.")
+  (limits #'hel--surround-default-scope :documentation "\
+A function that takes a position and returns the (BEGIN . END) bounds of
+the search. By default use the enclosing defun or paragraph. A nil function
+or a nil return value leaves the search unrestricted."))
 
-(defun hel--search-delimiter-balanced (left right dir bound regexp?)
-  "Return the far end of the delimiter that closes the pair around point.
-Search in direction DIR: forward the closing delimiter is RIGHT, and
-backward it is LEFT. Skip each nested pair of LEFT and RIGHT on the way.
-The search does not pass BOUND. Return nil when no such delimiter exists."
-  (save-excursion
-    (let ((open  (if (< 0 dir) left right))
-          (close (if (< 0 dir) right left))
-          (level 1))
-      (while-let (((< 0 level))
-                  (start (point))
-                  (close-pos (hel--search-delimiter close dir bound regexp?)))
-        (let* ((close-match (match-data))
-               ;; An OPEN beyond CLOSE does not count, so the search for it
-               ;; stops at CLOSE.
-               (open-pos (progn (goto-char start)
-                                (hel--search-delimiter open dir close-pos
-                                                       regexp?))))
-          (if (and open-pos
-                   (< (hel-distance start open-pos)
-                      (hel-distance start close-pos)))
-              (progn (cl-incf level)
-                     (goto-char open-pos))
-            ;; The caller reads the match data of the last CLOSE.
-            (set-match-data close-match)
-            (goto-char close-pos)
-            (cl-decf level))))
-      (when (zerop level)
-        (point)))))
+(defun hel--surround-search (string dir bound regexp?)
+  "Return the bounds of the next match of STRING in direction DIR.
+Move point to the far end of the match. Do not search past BOUND.
+When REGEXP? is non-nil, search for a regexp instead of literal text.
+An empty match does not count as a delimiter."
+  (when (and (or (null bound)
+                 (< 0 (* dir (- bound (point)))))
+             (if regexp?
+                 (re-search-forward string bound t dir)
+               (search-forward string bound t dir)))
+    (when (< (match-beginning 0) (match-end 0))
+      (cons (match-beginning 0) (match-end 0)))))
 
-(defun hel--delimited-pair-around (left right pos limits regexp? balanced?)
-  "Return the pair of LEFT and RIGHT that lies around POS, or nil.
-The pair lies inside LIMITS, a (BEGIN . END) pair or nil for the whole
-buffer. With REGEXP? non-nil, LEFT and RIGHT are regexps. With BALANCED?
-non-nil, the nested pairs on the way are skipped; this needs LEFT and
-RIGHT to differ."
-  (-when-let* (((open-begin . open-end)
-                (hel--pair-delimiter-bounds left right pos -1
-                                            limits regexp? balanced?))
-               ((close-begin . close-end)
-                (hel--pair-delimiter-bounds left right pos 1
-                                            limits regexp? balanced?)))
-    (hel-pair-create open-begin open-end close-begin close-end)))
+(defun hel--surround-search-balanced (open close dir bound regexp?)
+  "Return the bounds of the matching CLOSE in direction DIR, or nil.
+Point starts inside the pair. Skip nested OPEN and CLOSE matches, and
+stop at BOUND. When REGEXP? is non-nil, OPEN and CLOSE are regexps."
+  (let ((level 1))
+    (cl-loop for start = (point)
+             for closing = (hel--surround-search close dir bound regexp?)
+             while closing
+             for far = (point)
+             do (goto-char start)
+             (if (and (hel--surround-search open dir far regexp?)
+                      (< (hel-distance start (point)) (hel-distance start far)))
+                 (cl-incf level)
+               (goto-char far)
+               (cl-decf level))
+             when (zerop level) return closing)))
 
-(defun hel--pair-delimiter-bounds (left right pos side limits regexp? balanced?)
-  "Return the bounds of the delimiter on SIDE of the pair around POS, or nil.
-On side -1 the delimiter is LEFT, and on side 1 it is RIGHT. The search
-goes from POS outward. The other arguments are those of
-`hel--delimited-pair-around'."
-  (save-excursion
-    (goto-char pos)
-    (let ((delimiter (if (< side 0) left right))
-          (bound (if (< side 0) (car limits) (cdr limits))))
-      (when-let* ((far (if balanced?
-                           (hel--search-delimiter-balanced
-                            left right side bound regexp?)
-                         (hel--search-delimiter delimiter side bound regexp?))))
+(defun hel--delimiter-at (delimiter pos limits regexp?)
+  "Return the bounds of DELIMITER containing the char at POS, or nil.
+Stay inside LIMITS, or the accessible buffer when LIMITS is nil.
+When REGEXP? is non-nil, DELIMITER is a regexp."
+  (unless limits
+    (setq limits (cons (point-min) (point-max))))
+  (when (hel-char-in-range-p pos limits)
+    (save-excursion
+      (-let [(begin . end) limits]
+        (goto-char pos)
         (if regexp?
-            (cons (match-beginning 0) (match-end 0))
-          (hel-range far (- far (* side (length delimiter)))))))))
+            (progn
+              (goto-char begin)
+              ;; Search forward so a variable-length regexp is not truncated
+              ;; at POS, as it would be in a backward search from POS.
+              (cl-loop for match = (hel--surround-search delimiter 1 end t)
+                       while (and match (<= (car match) pos))
+                       when (hel-char-in-range-p pos match) return match))
+          (let ((len (length delimiter)))
+            (->> (number-sequence (max begin (1+ (- pos len)))
+                                  pos)
+                 (-some (lambda (start)
+                          (goto-char start)
+                          (when (and (<= (+ start len) end)
+                                     (hel-looking-at delimiter))
+                            (cons start (+ start len))))))))))))
 
-(defun hel--outside-delimiter (pos left right)
-  "Return POS moved out of the delimiter LEFT or RIGHT that holds it.
-Inside LEFT, POS moves to its start, and inside RIGHT to its end. LEFT
-and RIGHT are plain text. Return POS when no delimiter holds it."
-  (cl-flet ((occurrence-start (string)
-              (save-excursion
-                (->> (number-sequence (max (point-min)
-                                           (- pos (length string) -1))
-                                      (1- pos))
-                     (-find (lambda (start)
-                              (goto-char start)
-                              (hel-looking-at string)))))))
-    (or (occurrence-start left)
-        (-some-> (occurrence-start right) (+ (length right)))
-        pos)))
-
-(defun hel--delimited-pair-at (left right pos limits regexp? balanced?)
-  "Return the pair of LEFT and RIGHT at POS, or nil.
-When LEFT and RIGHT differ, the pair can start at POS or end at POS, and
-POS inside a delimiter counts as POS at that delimiter. Otherwise the
-pair lies around POS. The other arguments are those of
-`hel--delimited-pair-around'."
-  (if (string-equal left right)
-      (hel--delimited-pair-around left right pos limits regexp? nil)
-    (unless regexp?
-      (setq pos (hel--outside-delimiter pos left right)))
+(defun hel--pair-delimiter-bounds (producer pos side limits balanced?)
+  "Return the bounds of PRODUCER's delimiter on SIDE of POS, or nil.
+SIDE is -1 for the opening delimiter and 1 for the closing delimiter.
+Search outward within LIMITS. Skip nested pairs when BALANCED? is non-nil."
+  (let* ((backward? (< side 0))
+         (left  (hel-surround-text-pair-producer-left producer))
+         (right (hel-surround-text-pair-producer-right producer))
+         (outer (if backward? left right))
+         (inner (if backward? right left))
+         (bound (if backward? (car limits) (cdr limits)))
+         (regexp? (hel-surround-text-pair-producer-regexp producer)))
     (save-excursion
       (goto-char pos)
-      (cond ((hel-looking-at left 1 regexp?)
-             (let ((open-end (if regexp? (match-end 0) (+ pos (length left)))))
-               (-when-let ((close-begin . close-end)
-                           (hel--pair-delimiter-bounds left right open-end 1
-                                                       limits regexp? balanced?))
-                 (hel-pair-create pos open-end close-begin close-end))))
-            ((hel-looking-at right -1 regexp?)
-             (let ((close-begin (if regexp?
-                                    (match-beginning 0)
-                                  (- pos (length right)))))
-               (-when-let ((open-begin . open-end)
-                           (hel--pair-delimiter-bounds left right close-begin -1
-                                                       limits regexp? balanced?))
-                 (hel-pair-create open-begin open-end close-begin pos))))
-            (t
-             (hel--delimited-pair-around left right pos limits regexp?
-                                         balanced?))))))
+      (if balanced?
+          (hel--surround-search-balanced inner outer side bound regexp?)
+        (hel--surround-search outer side bound regexp?)))))
 
-(defun hel--pair-search-limits (pos)
-  "Return the bounds of the comment or the string at POS, or nil.
-A pair inside a comment or a string is searched for in its text first."
-  (or (hel-bounds-of-comment-at pos)
-      (save-excursion
-        (goto-char pos)
-        (bounds-of-thing-at-point 'string))))
+(defun hel--delimited-pair-around (producer pos limits balanced?)
+  "Return the pair of PRODUCER around POS, or nil.
+Search within LIMITS, skipping nested pairs when BALANCED? is non-nil."
+  (-when-let* (((open-begin . open-end)
+                (hel--pair-delimiter-bounds producer pos -1 limits balanced?))
+               ((close-begin . close-end)
+                (hel--pair-delimiter-bounds producer pos 1 limits balanced?)))
+    (when (< pos close-end)
+      (hel-surround-pair-create open-begin open-end close-begin close-end))))
 
-(defun hel--parse-start (pos)
-  "Return the position that a parse of its own up to POS starts from.
-This is the start of the defun at POS, or the start of the paragraph in
-a buffer without defuns. So the parse costs what the defun or the
-paragraph costs, not what the buffer costs, and a stray delimiter, such
-as an apostrophe in prose, breaks only its own paragraph."
-  (save-excursion
-    (goto-char pos)
-    (unless (beginning-of-defun)
+(defun hel--surround-default-scope (pos)
+  "Return the bounds of the enclosing defun or paragraph at POS.
+Use a defun when the major mode provides defun motion and the defun
+contains the char at POS."
+  (save-match-data
+    (save-excursion
       (goto-char pos)
-      (backward-paragraph))
-    (point)))
+      (or (when (or (derived-mode-p 'prog-mode)
+                    beginning-of-defun-function)
+            (when-let* ((bounds (bounds-of-thing-at-point 'defun))
+                        ((hel-char-in-range-p pos bounds)))
+              bounds))
+          (bounds-of-thing-at-point 'paragraph)
+          (cons pos pos)))))
 
-(defun hel--defun-bounds (pos)
-  "Return the bounds of the defun that holds POS, or nil.
-Only a programming mode has defuns."
-  (when-let* (((derived-mode-p 'prog-mode))
-              (bounds (save-excursion
-                        (goto-char pos)
-                        (bounds-of-thing-at-point 'defun)))
-              ((<= (car bounds) pos (cdr bounds))))
-    bounds))
+(defun hel--parse-state (pos table start)
+  "Return the parse state at POS with syntax TABLE.
+Only the buffer's table can use the cached parse. For another table,
+parse from START so that its state does not enter the cache."
+  (if (eq table (syntax-table))
+      (syntax-ppss pos)
+    (save-excursion
+      (with-syntax-table table
+        (parse-partial-sexp start pos)))))
 
 ;;;; Brackets of the syntax table
 
-(cl-defstruct (hel-syntax-pair-producer
-               (:constructor hel-syntax-pair-producer-create (open close))
+(cl-defstruct (hel-surround-brackets-producer
+               (:constructor hel-surround-brackets-producer-create (open close))
                (:copier nil))
-  "The producer of one shape of brackets, found with the syntax table.
-A bracket in a string or a comment pairs up only inside that string or
-comment. When the syntax table does not treat OPEN and CLOSE as
-brackets, as for `<' and `>', the producer uses a copy of the table that
-does."
+  "Find bracket pairs of one shape."
   (open  nil :documentation "The opening bracket, a character.")
   (close nil :documentation "The closing bracket, a character."))
 
-(defun hel-syntax-pair-source (open close)
-  "Return a source of the brackets OPEN and CLOSE, two characters.
-A source is a function of a position that returns a producer."
-  (-const (hel-syntax-pair-producer-create open close)))
+(defun hel-surround-syntax-source (open close)
+  "Return a source for `hel-surround-brackets-producer'.
+A source is a function of a position that returns producer for the
+OPEN and CLOSE brackets, two characters."
+  (-const (hel-surround-brackets-producer-create open close)))
 
 (defun hel--pair-syntax-table (open close)
   "Return a syntax table in which OPEN and CLOSE are a pair of brackets."
   (if (and (eq ?\( (char-syntax open))
            (eq ?\) (char-syntax close)))
       (syntax-table)
-    (let ((table (copy-syntax-table (syntax-table))))
+    (let ((table (make-syntax-table (syntax-table))))
       (modify-syntax-entry open  (format "(%c" close) table)
       (modify-syntax-entry close (format ")%c" open) table)
       table)))
@@ -298,60 +273,114 @@ A source is a function of a position that returns a producer."
 (defun hel--syntax-pair-from-open (begin)
   "Return the pair of brackets that opens at BEGIN, or nil."
   (when-let* ((end (ignore-errors (scan-lists begin 1 0))))
-    (hel-pair-create begin (1+ begin) (1- end) end)))
+    (hel-surround-pair-create begin (1+ begin) (1- end) end)))
 
-(defun hel--syntax-pair-around (producer pos)
-  "Return the innermost pair of PRODUCER around POS, or nil.
-The pair opens at the innermost bracket of its shape among the open
-brackets around POS, which a parse of the syntax gives. With the syntax
-table of the buffer, `syntax-ppss' gives them from its cache. A table of
-its own needs a parse of its own, from `hel--parse-start'."
-  (let* ((open (hel-syntax-pair-producer-open producer))
-         (table (hel--pair-syntax-table
-                 open (hel-syntax-pair-producer-close producer)))
-         (own-table? (not (eq table (syntax-table)))))
-    (save-excursion
-      (with-syntax-table table
-        (-some->> (if own-table?
-                      (parse-partial-sexp (hel--parse-start pos) pos)
-                    (syntax-ppss pos))
-          (nth 9)
-          (-last (lambda (begin) (eq open (char-after begin))))
-          (hel--syntax-pair-from-open))))))
+(defun hel--syntax-pair-at (producer pos &optional around?)
+  "Return the innermost pair of PRODUCER at POS, or nil.
+With AROUND? non-nil, skip a pair opening at POS to find its parent."
+  (let* ((open  (hel-surround-brackets-producer-open producer))
+         (close (hel-surround-brackets-producer-close producer))
+         (table (hel--pair-syntax-table open close))
+         (limits (unless (eq table (syntax-table))
+                   (hel--surround-default-scope pos))))
+    (cl-flet ((find-pair ()
+                (or (when (and (not around?)
+                               (eq open (char-after pos)))
+                      (hel--syntax-pair-in-table table pos))
+                    (save-excursion
+                      (-some->> (hel--parse-state pos table (point-min))
+                        (nth 9)
+                        (-last (lambda (begin)
+                                 (eq open (char-after begin))))
+                        (hel--syntax-pair-in-table table))))))
+      (if limits
+          (save-restriction
+            (narrow-to-region (car limits) (cdr limits))
+            (find-pair))
+        (find-pair)))))
 
-(cl-defmethod hel-pair-at ((producer hel-syntax-pair-producer) pos)
+(defun hel--syntax-pair-in-table (table begin)
+  "Return the pair that opens at BEGIN under the syntax TABLE."
+  (with-syntax-table table
+    (hel--syntax-pair-from-open begin)))
+
+(cl-defmethod hel-surround-pair-at ((producer hel-surround-brackets-producer) pos)
   "Search the text of the comment or the string at POS first."
-  (let* ((open  (hel-syntax-pair-producer-open producer))
-         (close (hel-syntax-pair-producer-close producer))
-         (limits (hel--pair-search-limits pos)))
+  (let ((limits (or (hel-bounds-of-comment-at pos)
+                    (hel-bounds-of-string-at pos))))
     (or (when limits
-          (hel--delimited-pair-at (string open) (string close)
-                                  pos limits nil t))
-        (let ((pos (if limits (car limits) pos)))
-          (cond ((eq open (char-after pos))
-                 (with-syntax-table (hel--pair-syntax-table open close)
-                   (hel--syntax-pair-from-open pos)))
-                ((eq close (char-before pos))
-                 (with-syntax-table (hel--pair-syntax-table open close)
-                   (when-let* ((begin (ignore-errors (scan-lists pos -1 0))))
-                     (hel-pair-create begin (1+ begin) (1- pos) pos))))
-                (t
-                 (hel--syntax-pair-around producer pos)))))))
+          (hel-surround-pair-at (hel--literal-bracket-producer producer limits)
+                                pos))
+        (hel--syntax-pair-at producer (if limits (car limits) pos)))))
 
-(cl-defmethod hel-pair-parent ((producer hel-syntax-pair-producer) pair)
+(cl-defmethod hel-surround-pair-parent ((producer hel-surround-brackets-producer)
+                                        pair)
   "Search the text of the comment or the string of PAIR first."
-  (let* ((pos (hel-pair-open-begin pair))
-         (limits (hel--pair-search-limits pos)))
+  (let* ((pos (hel-surround-pair-open-begin pair))
+         (limits (or (hel-bounds-of-comment-at pos)
+                     (hel-bounds-of-string-at pos))))
     (or (when (and limits (< (car limits) pos))
-          (hel--delimited-pair-around
-           (string (hel-syntax-pair-producer-open producer))
-           (string (hel-syntax-pair-producer-close producer))
-           pos limits nil t))
-        (hel--syntax-pair-around producer (if limits (car limits) pos)))))
+          (hel-surround-pair-parent (hel--literal-bracket-producer producer limits)
+                                    pair))
+        (hel--syntax-pair-at producer
+                             (if limits (car limits) pos)
+                             t))))
 
-(cl-defmethod hel-pair-text-bounds ((_producer hel-syntax-pair-producer) pair)
+(defun hel--literal-bracket-producer (producer limits)
+  "Return a producer that finds PRODUCER's brackets as text in LIMITS."
+  (hel-surround-text-pair-producer-create
+   :left  (string (hel-surround-brackets-producer-open producer))
+   :right (string (hel-surround-brackets-producer-close producer))
+   :balanced t
+   :limits (-const limits)))
+
+(cl-defmethod hel-surround-pair-text-bounds ((_producer hel-surround-brackets-producer)
+                                             pair)
   "Leave out the whitespace at the edges of the text."
-  (hel-pair-inner-bounds (hel-pair-padded pair)))
+  (hel-surround-pair-inner-bounds (hel-surround-pair-padded pair)))
+
+(defun hel--native-bracket-at (pos &optional around?)
+  "Return the innermost bracket pair that the buffer's syntax gives POS.
+With AROUND? non-nil, skip a pair opening at POS to find its parent.
+Try a larger pair if the scan fails or the delimiters do not match."
+  (save-excursion
+    (let* ((state (syntax-ppss pos))
+           (openers (reverse (nth 9 state))))
+      (unless (or around?
+                  (nth 3 state)
+                  (nth 4 state)
+                  (nth 5 state)
+                  (not (eq 4 (syntax-class (syntax-after pos)))))
+        (push pos openers))
+      (->> openers
+           (-some (lambda (begin)
+                    (hel--native-bracket-from-open begin pos)))))))
+
+(defun hel--native-bracket-from-open (begin pos)
+  "Return the native pair opening at BEGIN if it contains POS.
+At least one delimiter must name the other in its syntax descriptor,
+and neither may name a different character."
+  (when-let* ((end (ignore-errors (scan-lists begin 1 0)))
+              ((< pos end))
+              (closing (syntax-after (1- end)))
+              ((eq 5 (syntax-class closing))))
+    (let ((open-mate (cdr (syntax-after begin)))
+          (close-mate (cdr closing)))
+      (when (and (or open-mate close-mate)
+                 (or (not open-mate) (eq open-mate (char-before end)))
+                 (or (not close-mate) (eq close-mate (char-after begin))))
+        (hel-surround-pair-create begin (1+ begin) (1- end) end)))))
+
+(cl-defmethod hel-surround-pair-at ((_producer (eql 'hel--native-bracket)) pos)
+  (hel--native-bracket-at pos))
+
+(cl-defmethod hel-surround-pair-parent ((_producer (eql 'hel--native-bracket)) pair)
+  (hel--native-bracket-at (hel-surround-pair-open-begin pair) t))
+
+(cl-defmethod hel-surround-pair-text-bounds ((_producer (eql 'hel--native-bracket)) pair)
+  (-> pair
+      (hel-surround-pair-padded)
+      (hel-surround-pair-inner-bounds)))
 
 ;;;; Quotes
 
@@ -359,125 +388,123 @@ its own needs a parse of its own, from `hel--parse-start'."
 (declare-function org-table-begin "org-table")
 (declare-function org-table-end   "org-table")
 
-(cl-defstruct (hel-string-pair-producer
-               (:constructor hel-string-pair-producer-create (mark))
+(cl-defstruct (hel-surround-string-producer
+               (:constructor hel-surround-string-producer-create (quote-mark))
                (:copier nil))
-  "The producer of the text between two quote marks.
-A string of the major mode that MARK opens counts when the cursor is in
-it, on one of its quotes, or right after it. Inside a comment, an Org
-table or a string of another mark, the pair is the nearest MARK on each
-side. Where MARK does not open strings of the major mode, the marks pair
-up from the start of the defun, and the cursor can be at the same three
-places."
-  (mark nil :documentation "The quote mark, a character."))
+  "Find pairs delimited by QUOTE-MARK, a single character.
+Use a string that contains the char at the search position, including
+either delimiter, if it opens with QUOTE-MARK. Otherwise, look for the
+nearest QUOTE-MARK on each side within the containing comment, string
+or Org table, in that order, to keep the search inside that context.
+Outside those contexts, if QUOTE-MARK lacks string quote syntax,
+give it that syntax in a copy of the buffer's table and parse from the
+start of the enclosing defun or paragraph."
+  (quote-mark nil :documentation "The quote mark, a character."))
 
-(defun hel-string-pair-source (mark)
-  "Return a source of the text between two quote marks MARK.
+(defun hel-surround-string-source (quote-mark)
+  "Return a source of pairs delimited by the character QUOTE-MARK.
 A source is a function of a position that returns a producer."
-  (-const (hel-string-pair-producer-create mark)))
+  (-const (hel-surround-string-producer-create quote-mark)))
 
-(defun hel--string-at (pos)
-  "Return the bounds of the string of the major mode at POS, or nil.
-POS can be in the string, on its opening quote or right after its
-closing one. A string that starts at POS wins over one that ends there."
-  (save-excursion
-    (cl-flet ((bounds (begin)
-                (when-let* ((end (ignore-errors (scan-sexps begin 1))))
-                  (cons begin end))))
-      (let ((ppss (syntax-ppss pos)))
-        (cond ((nth 3 ppss)
-               (bounds (nth 8 ppss)))
-              ((nth 4 ppss)
-               nil)
-              ((and (< pos (point-max))
-                    (memq (syntax-class (syntax-after pos)) '(7 15)))
-               (bounds pos))
-              ((< (point-min) pos)
-               (let ((before (syntax-ppss (1- pos))))
-                 (when-let* (((nth 3 before))
-                             (string (bounds (nth 8 before)))
-                             ((= pos (cdr string))))
-                   string))))))))
+(defun hel--quoted-pair-by-syntax (quote-mark pos)
+  "Return the string pair at POS that opens with QUOTE-MARK.
+Parse from the start of the enclosing defun or paragraph using a copy
+of the syntax table that gives QUOTE-MARK string quote syntax."
+  (-let (((start . stop) (hel--surround-default-scope pos))
+         (table (make-syntax-table (syntax-table))))
+    (modify-syntax-entry quote-mark "\"" table)
+    (save-excursion
+      (save-restriction
+        (narrow-to-region start stop)
+        (with-syntax-table table
+          (-when-let* ((state (parse-partial-sexp start pos))
+                       ((begin . end) (hel--bounds-of-syntax-string-at pos state)))
+            (when (eq quote-mark (char-after begin))
+              (hel-surround-pair-create begin (1+ begin) (1- end) end))))))))
 
-(defun hel--quoted-pair-by-syntax (mark pos)
-  "Return the pair of MARK at POS, with MARK treated as a string quote.
-The marks pair up from `hel--parse-start'. POS is in the text between
-them, on the opening mark, or right after the closing one."
-  (save-excursion
-    (let ((table (if (eq (char-syntax mark) ?\")
-                     (syntax-table)
-                   (let ((table (copy-syntax-table (syntax-table))))
-                     (modify-syntax-entry mark "\"" table)
-                     table))))
-      (with-syntax-table table
-        (cl-flet ((string-from (begin)
-                    (when-let* ((end (ignore-errors (scan-sexps begin 1))))
-                      (cons begin end))))
-          ;; `syntax-ppss' caches the states of the syntax table of the
-          ;; buffer, so another table needs a parse of its own.
-          (let* ((start (hel--parse-start pos))
-                 (before (when (< start pos)
-                           (parse-partial-sexp start (1- pos))))
-                 (state (if before
-                            (parse-partial-sexp (1- pos) pos nil nil before)
-                          (parse-partial-sexp pos pos))))
-            (-when-let ((begin . end)
-                        (cond ((nth 3 state)
-                               (string-from (nth 8 state)))
-                              ((eq mark (char-after pos))
-                               (string-from pos))
-                              ((and (eq mark (char-before pos))
-                                    (nth 3 before))
-                               (when-let* ((string (string-from (nth 8 before)))
-                                           ((= pos (cdr string))))
-                                 string))))
-              (hel-pair-create begin (1+ begin) (1- end) end))))))))
+(defun hel--native-quote-at (pos)
+  "Return the string pair that the buffer's syntax gives at POS."
+  (-when-let ((begin . end) (hel--bounds-of-syntax-string-at pos))
+    (hel-surround-pair-create begin (1+ begin) (1- end) end)))
 
-(cl-defmethod hel-pair-at ((producer hel-string-pair-producer) pos)
-  (let* ((mark (hel-string-pair-producer-mark producer))
-         (string (hel--string-at pos)))
-    (if (and string (eq mark (char-after (car string))))
-        (-let [(begin . end) string]
-          (hel-pair-create begin (1+ begin) (1- end) end))
-      ;; else
-      (if-let* ((limits (or (hel-bounds-of-comment-at pos)
-                            string
-                            (save-excursion
-                              (goto-char pos)
-                              (and (require 'org-table nil t)
-                                   (org-at-table-p)
-                                   (cons (org-table-begin) (org-table-end)))))))
-          (hel--delimited-pair-at (string mark) (string mark)
-                                  pos limits nil nil)
-        (hel--quoted-pair-by-syntax mark pos)))))
+(defun hel--quote-text-limits (pos string)
+  "Return the bounds for looking for quotes as text at POS, or nil.
+Use the comment, STRING bounds, or Org table at POS, in that order."
+  (or (hel-bounds-of-comment-at pos)
+      string
+      (save-excursion
+        (goto-char pos)
+        (and (require 'org-table nil t)
+             (org-at-table-p)
+             (cons (org-table-begin) (org-table-end))))))
+
+(defun hel--quote-pair-by-text (quote-mark pos limits)
+  "Find a pair delimited by QUOTE-MARK at POS as a fallback.
+Search for the quote marks literally within LIMITS. With no LIMITS, parse
+with an alternate syntax table if QUOTE-MARK is not already a string quote."
+  (if limits
+      (let ((producer (hel-surround-text-pair-producer-create
+                       :left (string quote-mark)
+                       :right (string quote-mark))))
+        (hel--delimiter-pair-at producer pos limits limits))
+    (unless (eq (char-syntax quote-mark) ?\")
+      (hel--quoted-pair-by-syntax quote-mark pos))))
+
+(cl-defmethod hel-surround-pair-at ((producer hel-surround-string-producer) pos)
+  (let ((quote-mark (hel-surround-string-producer-quote-mark producer))
+        (pair (hel--native-quote-at pos)))
+    (if (and pair
+             (eq quote-mark (char-after (hel-surround-pair-open-begin pair))))
+        pair
+      (hel--quote-pair-by-text
+       quote-mark pos (hel--quote-text-limits
+                       pos (and pair (hel-surround-pair-outer-bounds pair)))))))
 
 ;;;; Strings of the syntax tree
 
-(cl-defstruct (hel-treesit-string-pair-producer
-               (:constructor hel-treesit-string-pair-producer-create (mark))
+(cl-defstruct (hel-surround-treesit-string-producer
+               (:constructor hel-surround-treesit-string-producer-create (quote-mark))
                (:copier nil))
   "The producer of the strings that a tree-sitter query finds.
-The query of the text objects captures a string as `@string'. The first
-child of its node is the opening delimiter and the last child the closing
-one. So a Python \"\"\"text\"\"\" is one pair with three quotes on each side,
-and a prefix, as in f\"text\", belongs to the opening delimiter. A string
-counts for MARK when its opening delimiter holds MARK."
-  (mark nil :documentation "The quote mark, a character."))
+The text object query captures a string as `@string'. A string counts
+for QUOTE-MARK when its opening delimiter contains QUOTE-MARK. A Python
+\"\"\"text\"\"\" is one pair with three quotes on each side, and a prefix,
+as in f\"text\", belongs to the opening delimiter."
+  (quote-mark nil :documentation "The quote mark, a character."))
 
-(defun hel-treesit-string-pair-source (mark)
-  "Return a source of the strings of quote mark MARK that a query finds.
+(defun hel-surround-treesit-string-source (quote-mark)
+  "Return a tree-sitter string pair source for QUOTE-MARK.
 The source applies only where the query finds such a string at the
 position. Elsewhere, as in a comment, the next source of the key applies."
-  (let ((producer (hel-treesit-string-pair-producer-create mark)))
+  (let ((producer (hel-surround-treesit-string-producer-create quote-mark)))
     (lambda (pos)
       (when (and (hel-treesit-text-objects-p pos)
-                 (hel-pair-at producer pos))
+                 (hel-surround-pair-at producer pos))
         producer))))
 
-(defun hel--treesit-string-pair (node mark)
-  "Return the pair of the string NODE, or nil when MARK does not open it.
-Each delimiter is the child of NODE at that edge of NODE. When no child
-lies at the edge, the delimiter is one character."
+(cl-defmethod hel-surround-pair-at ((producer hel-surround-treesit-string-producer) pos)
+  (let ((quote-mark (hel-surround-treesit-string-producer-quote-mark producer)))
+    (-> (hel--treesit-string-pairs-at pos quote-mark)
+        (hel--smallest-pair))))
+
+(defun hel--treesit-string-pairs-at (pos &optional quote-mark)
+  "Return the complete tree-sitter string pairs that contain the char at POS.
+With QUOTE-MARK, keep only pairs whose opening delimiter contains it."
+  (when (< pos (point-max))
+    (->> (hel-treesit--capture-things 'string pos (1+ pos))
+         (-keep (lambda (instance)
+                  (hel--treesit-string-pair
+                   (-first-item (hel-treesit--thing-nodes instance))
+                   quote-mark)))
+         (-filter (lambda (pair)
+                    (hel-char-in-range-p pos (hel-surround-pair-outer-bounds pair)))))))
+
+(defun hel--treesit-string-pair (node &optional quote-mark)
+  "Return the string pair for NODE, or nil if its delimiters overlap.
+If QUOTE-MARK is non-nil, its char must occur in the opening delimiter.
+Use the first or last child when NODE has at least two children and that
+child reaches the corresponding edge, preserving multi-char delimiters.
+At either edge without such a child, use one character."
   (-let* (((begin . end) (hel-treesit-node-bounds node))
           (count (treesit-node-child-count node))
           (first (when (< 1 count) (treesit-node-child node 0)))
@@ -489,87 +516,88 @@ lies at the edge, the delimiter is one character."
                            (treesit-node-start last)
                          (1- end))))
     (when (and (<= open-end close-begin)
-               (string-search (string mark)
-                              (buffer-substring-no-properties begin open-end)))
-      (hel-pair-create begin open-end close-begin end))))
-
-(cl-defmethod hel-pair-at ((producer hel-treesit-string-pair-producer) pos)
-  (let ((mark (hel-treesit-string-pair-producer-mark producer))
-        (begin (max (point-min) (1- pos)))
-        (end   (min (point-max) (1+ pos))))
-    (when (< begin end)
-      (->> (hel-treesit--capture-things 'string begin end)
-           (-keep (lambda (instance)
-                    (hel--treesit-string-pair
-                     (car (hel-thing-instance-data instance)) mark)))
-           (-filter (lambda (pair)
-                      (<= (hel-pair-open-begin pair) pos (hel-pair-close-end pair))))
-           (hel--pair-by-edge-rule pos)))))
+               (or (not quote-mark)
+                   (string-search (string quote-mark)
+                                  (buffer-substring-no-properties begin open-end))))
+      (hel-surround-pair-create begin open-end close-begin end))))
 
 ;;;; Any two strings
 
-(cl-defstruct (hel-delimiter-pair-producer
-               (:constructor hel-delimiter-pair-producer-create)
-               (:copier nil))
-  "The producer of the text between two strings.
-When the strings are equal, the pair is the nearest string on each side
-of the cursor. Otherwise the cursor can also be right before the first
-string or right after the second one."
-  (left nil :documentation "The opening delimiter, a string.")
-  (right nil :documentation "The closing delimiter, a string.")
-  (regexp nil :documentation "\
-When non-nil, LEFT and RIGHT are regexps, and otherwise plain text.")
-  (balanced nil :documentation "\
-When non-nil, the nested pairs of LEFT and RIGHT are skipped. The pairs
-then nest, and a pair has a parent.")
-  (limits #'hel--defun-bounds :documentation "\
-A function that takes a position and returns the (BEGIN . END) bounds
-that the search stays in, or nil for the whole buffer."))
-
-(defun hel-delimiter-pair-source (left right &rest slots)
-  "Return a source of the text between the strings LEFT and RIGHT.
+(defun hel-surround-delimiter-source (left right &rest slots)
+  "Return a source for pairs with delimiters LEFT and RIGHT.
 A source is a function of a position that returns a producer.
-SLOTS are the other slots of `hel-delimiter-pair-producer', as keywords."
-  (-const (apply #'hel-delimiter-pair-producer-create
-                :left left :right right slots)))
+SLOTS are the other slots of `hel-surround-text-pair-producer', as keywords."
+  (-const (apply #'hel-surround-text-pair-producer-create
+                 :left left :right right slots)))
 
 (defun hel--delimiter-pair-limits (producer pos)
   "Return the bounds that the search of PRODUCER from POS stays in."
-  (-some-> (hel-delimiter-pair-producer-limits producer) (funcall pos)))
+  (-some-> (hel-surround-text-pair-producer-limits producer) (funcall pos)))
 
-(cl-defmethod hel-pair-at ((producer hel-delimiter-pair-producer) pos)
-  (hel--delimited-pair-at (hel-delimiter-pair-producer-left producer)
-                          (hel-delimiter-pair-producer-right producer)
-                          pos
-                          (hel--delimiter-pair-limits producer pos)
-                          (hel-delimiter-pair-producer-regexp producer)
-                          (hel-delimiter-pair-producer-balanced producer)))
+(cl-defmethod hel-surround-pair-at
+  ((producer hel-surround-text-pair-producer) pos)
+  (let ((limits (hel--delimiter-pair-limits producer pos)))
+    (hel--delimiter-pair-at producer pos limits limits)))
 
-(cl-defmethod hel-pair-parent ((producer hel-delimiter-pair-producer) pair)
-  (let ((left  (hel-delimiter-pair-producer-left producer))
-        (right (hel-delimiter-pair-producer-right producer))
-        (pos   (hel-pair-open-begin pair)))
-    (when (and (hel-delimiter-pair-producer-balanced producer)
-               (not (string-equal left right)))
-      (hel--delimited-pair-around left right pos
-                                  (hel--delimiter-pair-limits producer pos)
-                                  (hel-delimiter-pair-producer-regexp producer)
-                                  t))))
+(defun hel--delimiter-pair-at (producer pos limits delimiter-limits)
+  "Return the pair of PRODUCER containing the char at POS, or nil.
+A delimiter containing POS must lie within DELIMITER-LIMITS. Search
+within LIMITS for the other delimiter or for a pair around POS."
+  (let ((left (hel-surround-text-pair-producer-left producer))
+        (right (hel-surround-text-pair-producer-right producer))
+        (regexp? (hel-surround-text-pair-producer-regexp producer))
+        (balanced? (hel-surround-text-pair-producer-balanced producer)))
+    (save-match-data
+      (if (string-equal left right)
+          (hel--delimited-pair-around producer pos limits nil)
+        (or (-when-let* (((open-begin . open-end)
+                          (hel--delimiter-at left pos delimiter-limits regexp?))
+                         ((close-begin . close-end)
+                          (hel--pair-delimiter-bounds producer open-end 1
+                                                      limits balanced?)))
+              (hel-surround-pair-create open-begin open-end close-begin close-end))
+            (-when-let* (((close-begin . close-end)
+                          (hel--delimiter-at right pos delimiter-limits regexp?))
+                         ((open-begin . open-end)
+                          (hel--pair-delimiter-bounds producer close-begin -1
+                                                      limits balanced?)))
+              (hel-surround-pair-create open-begin open-end close-begin close-end))
+            (hel--delimited-pair-around producer pos limits balanced?))))))
+
+(cl-defmethod hel-surround-pair-parent
+  ((producer hel-surround-text-pair-producer) pair)
+  (when (and (hel-surround-text-pair-producer-balanced producer)
+             (not (string-equal (hel-surround-text-pair-producer-left producer)
+                                (hel-surround-text-pair-producer-right producer))))
+    (let ((pos (hel-surround-pair-open-begin pair)))
+      (save-match-data
+        (hel--delimited-pair-around
+         producer pos (hel--delimiter-pair-limits producer pos) t)))))
 
 ;;;; HTML tags
 
-(cl-defstruct (hel-tag-pair-producer
-               (:constructor hel-tag-pair-producer-create (name))
+(cl-defstruct (hel-surround-tag-producer
+               (:constructor hel-surround-tag-producer-create (name))
                (:copier nil))
   "The producer of the HTML tags of one name.
 When the name is empty, it finds the nearest pair of tags of any name.
 A self-closing tag such as <br/> does not open a pair."
   (name nil :documentation "The name of the tags, a string."))
 
-(defun hel-tag-pair-source (_pos)
+(defun hel-surround-tag-source (_pos)
   "Read a tag name and return the producer of the tags of that name.
 An empty name stands for the tags of any name."
-  (hel-tag-pair-producer-create (string-trim (read-string "Find tag: "))))
+  (hel-surround-tag-producer-create (string-trim (read-string "Find tag: "))))
+
+(cl-defun hel-surround-read-tag (&optional (prompt "tag: "))
+  "Read an HTML tag with PROMPT and return the cons cell (OPENING . CLOSING).
+The input is a tag name with optional attributes, such as `div class=\"box\"'."
+  (let* ((input (string-trim (read-string prompt)))
+         (name (car (split-string input))))
+    (unless name
+      (user-error "Empty tag name"))
+    (cons (concat "<" input ">")
+          (concat "</" name ">"))))
 
 (defun hel--tag-regexps (name)
   "Return the regexps of the opening and the closing tag NAME, as a cons.
@@ -577,223 +605,298 @@ An empty NAME matches any name."
   (if (string-empty-p name)
       (cons "<[[:alpha:]]\\(?:[^<>]*[^/<>]\\)?>"
             "</[^<>]+>")
-    (cons (concat "<" (regexp-quote name)
-                  "\\(?:[[:space:]]\\(?:[^<>]*[^/<>]\\)?\\)?>")
+    (cons (concat "<"  (regexp-quote name) "\\(?:[[:space:]]\\(?:[^<>]*[^/<>]\\)?\\)?>")
           (concat "</" (regexp-quote name) "[[:space:]]*>"))))
 
-(cl-defmethod hel-pair-at ((producer hel-tag-pair-producer) pos)
-  "A cursor inside a tag belongs to that tag."
-  (-let [(open . close) (hel--tag-regexps (hel-tag-pair-producer-name producer))]
-    (save-excursion
-      (goto-char pos)
-      ;; The search starts before an opening tag or after a closing one.
-      (when-let* ((begin (save-excursion
-                           (skip-chars-backward "^<>")
-                           (if (eq (char-before) ?<)
-                               (1- (point)))))
-                  (end (save-excursion
-                         (skip-chars-forward "^<>")
-                         (if (eq (char-after) ?>)
-                             (1+ (point))))))
-        (goto-char (if (eq ?/ (char-after (1+ begin)))
-                       end
-                     begin)))
-      ;; The search covers the whole buffer, since modes like `html-mode'
-      ;; treat each tag as a defun, so defun bounds cannot limit it.
-      (hel--delimited-pair-at open close (point) nil t t))))
+(defun hel--tag-delimiter-producer (producer)
+  "Return a producer of PRODUCER's tags as whole-buffer delimiters."
+  (-let [(open . close) (hel--tag-regexps (hel-surround-tag-producer-name producer))]
+    ;; An HTML major mode can treat each tag as a defun.
+    (hel-surround-text-pair-producer-create
+     :left open :right close :regexp t :balanced t :limits nil)))
 
-(cl-defmethod hel-pair-parent ((producer hel-tag-pair-producer) pair)
-  (-let [(open . close) (hel--tag-regexps (hel-tag-pair-producer-name producer))]
-    (hel--delimited-pair-around open close (hel-pair-open-begin pair) nil t t)))
+(cl-defmethod hel-surround-pair-at ((producer hel-surround-tag-producer) pos)
+  (save-excursion
+    (goto-char pos)
+    (let ((begin (if (eq (char-after) ?<)
+                     pos
+                   (skip-chars-backward "^<>")
+                   (if (eq (char-before) ?<) (1- (point)) pos)))
+          (end (progn
+                 (goto-char pos)
+                 (when (eq (char-after) ?<) (forward-char))
+                 (skip-chars-forward "^<>")
+                 (if (eq (char-after) ?>) (1+ (point)) pos))))
+      ;; Only a tag containing POS can supply the delimiter there, but
+      ;; that tag's partner can be anywhere in the accessible buffer.
+      (hel--delimiter-pair-at (hel--tag-delimiter-producer producer)
+                              pos nil (cons begin end)))))
+
+(cl-defmethod hel-surround-pair-parent ((producer hel-surround-tag-producer) pair)
+  (hel-surround-pair-parent (hel--tag-delimiter-producer producer) pair))
 
 ;;;; Pairs from a function
 
-(cl-defstruct (hel-function-pair-producer
-               (:constructor hel-function-pair-producer-create (function))
+(cl-defstruct (hel-surround-function-producer
+               (:constructor hel-surround-function-producer-create (fun))
                (:copier nil))
   "The producer of the pairs that a function finds.
-Hel cannot tell how these pairs nest, so they have no parent."
-  (function nil :documentation "\
+We cannot tell how these pairs nest, so they have no parent."
+  (fun nil :documentation "\
 A function of no arguments that returns the list of the four positions
 of the pair around point: (OPEN-BEGIN OPEN-END CLOSE-BEGIN CLOSE-END),
 or nil."))
 
-(defun hel-function-pair-source (function)
-  "Return a source of the pairs that FUNCTION finds.
+(defun hel-surround-function-source (fun)
+  "Return a source of the pairs that function FUN finds.
 A source is a function of a position that returns a producer.
-FUNCTION is the slot of `hel-function-pair-producer'."
-  (-const (hel-function-pair-producer-create function)))
+See `hel-surround-function-producer'."
+  (-const (hel-surround-function-producer-create fun)))
 
-(cl-defmethod hel-pair-at ((producer hel-function-pair-producer) pos)
+(cl-defmethod hel-surround-pair-at ((producer hel-surround-function-producer) pos)
   (save-excursion
     (goto-char pos)
-    (-some->> (funcall (hel-function-pair-producer-function producer))
-      (apply #'hel-pair-create))))
+    (when-let* ((bounds (funcall (hel-surround-function-producer-fun producer)))
+                (pair (apply #'hel-surround-pair-create bounds))
+                ((hel-char-in-range-p pos (hel-surround-pair-outer-bounds pair))))
+      pair)))
 
 ;;;; The closest pair of several kinds
 
-(cl-defstruct (hel-any-pair-producer
-               (:constructor hel-any-pair-producer-create (producers))
+(cl-defstruct (hel-surround-any-producer
+               (:constructor hel--surround-any-producer-create)
                (:copier nil))
-  "The producer of the closest pair among the pairs of several producers.
-The pairs of the PRODUCERS must nest properly: two of them never overlap
-in part. The brackets of the syntax table meet this rule."
-  (producers nil :documentation "The list of the producers to ask."))
+  "The producer of the closest pair among pairs of several kinds.
+The closest pair has the smallest outer bounds."
+  (matches-at nil :documentation "\
+A function of a position that returns the pair matches in source order.
+See `hel--pair-matches-at'."))
 
-(defun hel-any-pair-source (&rest sources)
+(defun hel-surround-any-producer-create (producers)
+  "Return a composite producer that asks PRODUCERS in order."
+  (hel--surround-any-producer-create
+   :matches-at (lambda (pos)
+                 (-mapcat (lambda (producer)
+                            (hel--pair-matches-at producer pos))
+                          producers))))
+
+(defun hel-surround-any-source (&rest sources)
   "Return a source of the closest pair that the producers of SOURCES find.
 A source is a function of a position that returns a producer."
   (lambda (pos)
-    (hel-any-pair-producer-create
-     (-keep (lambda (source) (funcall source pos)) sources))))
-
-(defun hel--pair-by-edge-rule (pos pairs)
-  "Return the pair of PAIRS that the cursor at POS is on, or nil.
-Each of PAIRS holds POS. A pair that starts at POS wins, then a pair that
-ends at POS, then the smallest pair, as `hel-pair-at' says."
-  (or (-first (lambda (pair) (= pos (hel-pair-open-begin pair))) pairs)
-      (-first (lambda (pair) (= pos (hel-pair-close-end pair))) pairs)
-      (hel--smallest-pair pairs)))
+    (->> sources
+         (-keep (lambda (source)
+                  (funcall source pos)))
+         (hel-surround-any-producer-create))))
 
 (defun hel--smallest-pair (pairs)
   "Return the pair of PAIRS with the smallest outer bounds."
   (-some->> pairs
-    (-min-by (-on #'> (-compose #'hel-range-length #'hel-pair-outer-bounds)))))
+    (-min-by (-on #'> #'hel--pair-width))))
 
-(cl-defmethod hel-pair-at ((producer hel-any-pair-producer) pos)
-  (->> (hel-any-pair-producer-producers producer)
-       (-keep (lambda (producer) (hel-pair-at producer pos)))
-       (hel--pair-by-edge-rule pos)))
+(defun hel--smallest-pair-match (matches)
+  "Return the match with the smallest outer bounds, or nil for no matches.
+When the widths are equal, the later match wins, so source order breaks ties.
+Each match is a (PAIR . PRODUCER) pair. The search takes linear time in MATCHES."
+  (-some->> matches
+    (-min-by (-on #'> (-compose #'hel--pair-width
+                                #'car)))))
 
-(cl-defmethod hel-pair-parent ((producer hel-any-pair-producer) pair)
-  "Return the smallest pair of any producer that holds PAIR and is larger."
-  (let ((bounds (hel-pair-outer-bounds pair)))
-    (->> (hel-any-pair-producer-producers producer)
-         (-keep (lambda (producer)
-                  (cl-loop for candidate = (hel-pair-at producer (car bounds))
-                           then (hel-pair-parent producer candidate)
-                           while candidate
-                           when (hel-range-strictly-inside-p
-                                 bounds (hel-pair-outer-bounds candidate))
-                           return candidate)))
-         (hel--smallest-pair))))
+(defun hel--pair-width (pair)
+  "Return the number of chars in PAIR, including its delimiters."
+  (- (hel-surround-pair-close-end pair)
+     (hel-surround-pair-open-begin pair)))
 
-(cl-defmethod hel-pair-text-bounds ((_producer hel-any-pair-producer) pair)
-  "Leave out the whitespace at the edges of the text, as for brackets."
-  (hel-pair-inner-bounds (hel-pair-padded pair)))
+(defun hel--pair-matches-at (producer pos)
+  "Return the pair matches of PRODUCER at POS, in source order.
+Each match is (PAIR . PRODUCER) so that its producer supplies its parent
+and text bounds. A nil producer marks a pair with no parent of its own
+and with all the text between its delimiters."
+  (if (hel-surround-any-producer-p producer)
+      (funcall (hel-surround-any-producer-matches-at producer) pos)
+    (when-let* ((pair (hel-surround-pair-at producer pos)))
+      (list (cons pair producer)))))
 
-;;; The key tables
+(defun hel--first-pair-holding (pair producer bounds project)
+  "Return the first pair whose bounds from PROJECT properly contain BOUNDS.
+Start at PAIR and walk its parents. PROJECT takes a pair and the
+PRODUCER that found it."
+  (cl-loop for candidate = pair then (hel-surround-pair-parent producer candidate)
+           while candidate
+           when (hel-range-strictly-inside-p
+                 bounds (funcall project candidate producer))
+           return candidate))
 
-(defvar-local hel-pair-sources
-    (let ((paren   (hel-syntax-pair-source ?\( ?\)))
-          (bracket (hel-syntax-pair-source ?\[ ?\]))
-          (curly   (hel-syntax-pair-source ?{ ?}))
-          (angle   (hel-syntax-pair-source ?< ?>)))
-      `((?\( ,paren)   (?\) ,paren)
-        (?\[ ,bracket) (?\] ,bracket)
-        (?{  ,curly)   (?}  ,curly)
-        (?<  ,angle)   (?>  ,angle)
-        (?\" ,(hel-treesit-string-pair-source ?\") ,(hel-string-pair-source ?\"))
-        (?'  ,(hel-treesit-string-pair-source ?') ,(hel-string-pair-source ?'))
-        (?`  ,(hel-treesit-string-pair-source ?`) ,(hel-string-pair-source ?`))
-        (?t  hel-tag-pair-source)
-        (?m  ,(hel-any-pair-source paren bracket curly))))
-  "The sources of the pairs, for each key character.
-Each element is (CHAR SOURCE...). A source is a function of a position
-that returns a pair producer for a search from that position, or nil
-when it does not apply there. The first producer wins. A character
-without an element pairs with itself, as the stars in *bold*.
+(defun hel--pair-match-holding (producer bounds &optional project)
+  "Return the smallest pair properly containing BOUNDS and its producer.
+Compare each candidate on the side given by PROJECT, or use its
+outer bounds if PROJECT is nil. Start at the first char of BOUNDS."
+  (let ((project (or project (lambda (pair _producer)
+                               (hel-surround-pair-outer-bounds pair)))))
+    (->> (hel--pair-matches-at producer (car bounds))
+         (-keep (-lambda ((pair . member))
+                  (when-let* ((holding (hel--first-pair-holding
+                                        pair member bounds project)))
+                    (cons holding member))))
+         (hel--smallest-pair-match))))
 
-The variable is buffer-local, so a major mode can change it in its hook.")
+(cl-defmethod hel-surround-pair-at ((producer hel-surround-any-producer) pos)
+  (->> (hel--pair-matches-at producer pos)
+       (hel--smallest-pair-match)
+       (car)))
 
-(defvar-local hel-surround-delimiters
-    '((?\( ("(" . ")") :padding t)
-      (?\) ("(" . ")"))
-      (?\[ ("[" . "]") :padding t)
-      (?\] ("[" . "]"))
-      (?{  ("{" . "}") :padding t)
-      (?}  ("{" . "}"))
-      (?<  ("<" . ">") :padding t)
-      (?>  ("<" . ">"))
-      (?t  hel-surround-read-tag :padding linewise))
-  "The delimiters of each key character, for `ms', `md' and `mr'.
-Each element is (CHAR DELIMITERS . PROPERTIES). DELIMITERS is a cons
-\(LEFT . RIGHT) of strings, or a function that returns one. A character
-without an element has itself on both sides.
+(cl-defmethod hel-surround-pair-parent ((producer hel-surround-any-producer) pair)
+  (->> (hel--pair-match-holding producer (hel-surround-pair-outer-bounds pair))
+       (car)))
 
-The property `:padding' is the whitespace between a delimiter and the
-text:
-- nil: none, as for `)' and the quotes;
-- t: a space, or a line of its own for each delimiter when the selection
-  is linewise, as for `(';
-- `linewise': a line of its own for each delimiter when the selection is
-  linewise, and none otherwise, as for the HTML tags.
+;;;; Quotes of any kind
+
+(defun hel--quote-pair-matches-at (pos)
+  "Return the quote pair matches at POS in tree-sitter, native, and text order.
+Omit a native or text pair that opens within a tree-sitter opening
+delimiter or lies wholly in its closing delimiter, so the complete
+tree-sitter string counts as one pair."
+  (let* ((native (hel--native-quote-at pos))
+         (treesit-pairs (when (hel-treesit-text-objects-p pos)
+                          (hel--treesit-string-pairs-at pos)))
+         (native-mark (when native
+                        (char-after (hel-surround-pair-open-begin native))))
+         (limits (hel--quote-text-limits
+                  pos (-some-> (or native (hel--smallest-pair treesit-pairs))
+                        (hel-surround-pair-outer-bounds))))
+         (text (->> '(?\" ?' ?`)
+                    (-keep (lambda (quote-mark)
+                             (unless (or (eq quote-mark native-mark)
+                                         (->> treesit-pairs
+                                              (-some (lambda (pair)
+                                                       (hel--quote-opens-with-p pair quote-mark)))))
+                               (when-let* ((pair (hel--quote-pair-by-text quote-mark pos limits))
+                                           ((not (hel--quote-shadowed-p pair treesit-pairs))))
+                                 pair)))))))
+    (->> (append treesit-pairs
+                 (when (and native (not (hel--quote-shadowed-p native treesit-pairs)))
+                   (list native))
+                 text)
+         (-map #'list))))
+
+(defun hel--quote-opens-with-p (pair quote-mark)
+  "Return non-nil if the opening delimiter of PAIR contains QUOTE-MARK."
+  (->> (buffer-substring-no-properties (hel-surround-pair-open-begin pair)
+                                       (hel-surround-pair-open-end pair))
+       (string-search (string quote-mark))))
+
+(defun hel--quote-shadowed-p (pair treesit-pairs)
+  "Return non-nil if a tree-sitter string in TREESIT-PAIRS shadows PAIR.
+The opening delimiter of a tree-sitter string may include a prefix or
+several quote chars. Ignore a pair opening there, or one wholly inside
+the closing delimiter, so it cannot hide the complete string."
+  (let ((begin (hel-surround-pair-open-begin pair))
+        (end (hel-surround-pair-close-end pair)))
+    (->> treesit-pairs
+         (-some (lambda (t-pair)
+                  (or (<= (hel-surround-pair-open-begin t-pair) begin (1- (hel-surround-pair-open-end t-pair)))
+                      (<= (hel-surround-pair-close-begin t-pair) begin end (hel-surround-pair-close-end t-pair))))))))
+
+;;; The key table
+
+(defvar-local hel-surround-alist
+  `((?\( :delimiters ("(" . ")") :padding t
+         :source ,(hel-surround-syntax-source ?\( ?\)))
+    (?\) :delimiters ("(" . ")")
+         :source ,(hel-surround-syntax-source ?\( ?\)))
+    (?\[ :delimiters ("[" . "]") :padding t
+         :source ,(hel-surround-syntax-source ?\[ ?\]))
+    (?\] :delimiters ("[" . "]")
+         :source ,(hel-surround-syntax-source ?\[ ?\]))
+    (?{  :delimiters ("{" . "}") :padding t
+         :source ,(hel-surround-syntax-source ?{ ?}))
+    (?}  :delimiters ("{" . "}")
+         :source ,(hel-surround-syntax-source ?{ ?}))
+    (?<  :delimiters ("<" . ">") :padding t
+         :source ,(hel-surround-syntax-source ?< ?>))
+    (?>  :delimiters ("<" . ">")
+         :source ,(hel-surround-syntax-source ?< ?>))
+    (?b  :delimiters ("(" . ")")
+         :source ,(-const 'hel--native-bracket))
+    (?\" :source ,(list (hel-surround-treesit-string-source ?\")
+                        (hel-surround-string-source ?\")))
+    (?'  :source ,(list (hel-surround-treesit-string-source ?')
+                        (hel-surround-string-source ?')))
+    (?`  :source ,(list (hel-surround-treesit-string-source ?`)
+                        (hel-surround-string-source ?`)))
+    (?q  :delimiters ("\"" . "\"")
+         :source ,(-const (hel--surround-any-producer-create
+                           :matches-at #'hel--quote-pair-matches-at)))
+    (?x  :delimiters hel-surround-read-tag
+         :padding linewise
+         :source hel-surround-tag-source))
+  "The delimiters, padding and pair source of each surround key.
+Each entry is (CHAR . PROPERTIES), with the following properties:
+
+`:delimiters' is a (LEFT . RIGHT) pair of strings to insert, or
+a function of no arguments that returns one.
+
+`:source' is a source or a list of sources tried in order. A source is
+a function of the search position that returns a pair producer, or nil
+where it does not apply. The first source that returns a producer wins.
+If want to write your custom source look at `hel-surround-function-source'.
+
+`:padding' is the whitespace between a delimiter and the text:
+
+  nil       none, as for `)' and the quotes;
+
+  t         A space, or a line of its own for each delimiter when the
+            selection is linewise, as for `(';
+
+  `linewise'  A line of its own for each delimiter when the selection
+            is linewise, and none otherwise, as for the HTML tags.
+
 `ms' inserts the padding, and `md' takes back the padding t; see
 `hel-surround-widen'. `mr' keeps the layout that the pair has.
 
-The variable is buffer-local, so a major mode can change it in its hook.")
+The first entry for a key wins. The variable is buffer-local, so a major
+mode can override entries in its hook.")
 
-(defvar hel--obsolete-surround-alist-warned nil
-  "Non-nil after the first warning about `hel-surround-alist'.")
-
-(defun hel--surround-alist-entry (char key)
-  "Return the KEY value of the CHAR entry of the obsolete `hel-surround-alist'.
-KEY is `:insert' or `:remove'. Warn once that the variable is obsolete."
-  (with-suppressed-warnings ((obsolete hel-surround-alist))
-    (when-let* ((spec (alist-get char hel-surround-alist))
-                ((plist-member spec key)))
-      (unless hel--obsolete-surround-alist-warned
-        (setq hel--obsolete-surround-alist-warned t)
-        (display-warning 'hel "`hel-surround-alist' is obsolete: use \
-`hel-pair-sources' and `hel-surround-delimiters'"))
-      (pcase key
-        (:insert (plist-get spec :insert))
-        (:remove (pcase (plist-get spec :remove)
-                   ((and (pred functionp) function)
-                    (hel-function-pair-producer-create function))
-                   (`(,left . ,right)
-                    (hel-delimiter-pair-producer-create
-                     :left left :right right
-                     :regexp (plist-get spec :regexp)
-                     :balanced (plist-get spec :balanced)))))))))
-
-(defun hel-pair-producer (char pos)
+(defun hel-surround-pair-producer (char pos)
   "Return the producer of the pairs of the key CHAR at POS, or nil.
-The producer comes from the first source of CHAR in `hel-pair-sources'
-that returns one for POS. POS is the position that the search for the
-pair starts from. A character without sources pairs with itself."
-  (or (hel--surround-alist-entry char :remove)
-      (if-let* ((cell (assq char hel-pair-sources)))
-          (-some (lambda (source) (funcall source pos)) (cdr cell))
-        (hel-delimiter-pair-producer-create :left (string char)
-                                            :right (string char)))))
-
-(defun hel-surround--padding (char)
-  "Return the padding of the key CHAR, see `hel-surround-delimiters'."
-  (plist-get (cddr (assq char hel-surround-delimiters)) :padding))
+Use the first source in `hel-surround-alist' that applies at POS.
+If CHAR has no source, look for the character on both sides."
+  (pcase (plist-get (hel--surround-spec char) :source)
+    ('nil
+     (hel-surround-text-pair-producer-create :left (string char)
+                                             :right (string char)))
+    ((and (pred functionp) source)
+     (funcall source pos))
+    (sources
+     (->> sources
+          (-some (lambda (source)
+                   (funcall source pos)))))))
 
 (defun hel-surround--delimiters (char)
   "Return (DELIMITERS . PADDING) of the key CHAR, for `ms' and `mr'.
 DELIMITERS is the cons (LEFT . RIGHT) of the strings to insert, and
-PADDING is that of `hel-surround-delimiters'.
+PADDING is the whitespace rule in `hel-surround-alist'."
+  (let* ((spec (hel--surround-spec char))
+         (value (plist-get spec :delimiters))
+         (delimiters (if (functionp value)
+                         (funcall value)
+                       (or value (cons (string char) (string char))))))
+    (cons delimiters (plist-get spec :padding))))
 
-An element of the obsolete `hel-surround-alist' wins. Its format put the
-layout into the strings, so a newline there stands for the padding
-`linewise', and spaces stay part of the strings."
-  (let* ((old (hel--surround-alist-entry char :insert))
-         (value (or old (-second-item (assq char hel-surround-delimiters))))
-         (delimiters (cond ((functionp value) (funcall value))
-                           ((consp value) value)
-                           (t (cons (string char) (string char))))))
-    (cond ((not old)
-           (cons delimiters (hel-surround--padding char)))
-          ((or (string-search "\n" (car delimiters))
-               (string-search "\n" (cdr delimiters)))
-           (cons (cons (string-trim (car delimiters))
-                       (string-trim (cdr delimiters)))
-                 'linewise))
-          (t
-           (cons delimiters nil)))))
+(defun hel-surround--padding (char)
+  "Return the padding of the key CHAR, see `hel-surround-alist'."
+  (plist-get (hel--surround-spec char) :padding))
+
+(defun hel--surround-spec (char)
+  "Return the surround properties of CHAR, or nil if it has no entry.
+Signal a user error for `:insert' or `:remove' so an entry in the legacy
+format does not silently fall back to the literal key."
+  (let ((spec (alist-get char hel-surround-alist)))
+    (when (or (plist-member spec :insert)
+              (plist-member spec :remove))
+      (user-error "Update hel-surround-alist for %s: use :delimiters and :source, not :insert or :remove"
+                  (single-key-description char)))
+    spec))
 
 (defun hel--least-indentation (begin end)
   "Return the least indentation of the lines from BEGIN to END.
@@ -812,26 +915,27 @@ Blank lines do not count. Return 0 when every line is blank."
 DELIMITERS is a cons (LEFT . RIGHT) of strings. With LINEWISE? non-nil,
 the text is whole lines, BEGIN and END are line starts, and each delimiter
 goes on a line of its own. Otherwise PADDING t puts a space between each
-delimiter and the text, see `hel-surround-delimiters'.
-
-In a mode derived from `prog-mode' the new lines are indented with the
-text, by the rules of the mode. In any other mode the text keeps its
-indentation, and the new lines take the least indentation of the text."
+delimiter and the text, see `hel-surround-alist'."
   (-let [(left . right) delimiters]
     (save-excursion
       (if linewise?
-          (let ((column (unless (derived-mode-p 'prog-mode)
-                          (hel--least-indentation begin end)))
-                (start (copy-marker begin))
+          (let ((start (copy-marker begin))
                 (stop (copy-marker end t)))
-            (cl-flet ((insert-line (pos string)
-                        (goto-char pos)
-                        (when column (indent-to column))
-                        (insert string "\n")))
-              (insert-line end right)
-              (insert-line begin left))
-            (unless column
-              (indent-region start stop))
+            (if (derived-mode-p 'prog-mode)
+                (progn
+                  (goto-char end)
+                  (insert right "\n")
+                  (goto-char begin)
+                  (insert left "\n")
+                  (indent-region start stop))
+              ;; else
+              (let ((column (hel--least-indentation begin end)))
+                (goto-char end)
+                (indent-to column)
+                (insert right "\n")
+                (goto-char begin)
+                (indent-to column)
+                (insert left "\n")))
             (set-marker start nil)
             (set-marker stop nil))
         ;; else
@@ -847,11 +951,13 @@ DELIMITERS is a cons (LEFT . RIGHT). The text between them stays as it
 is. An empty string deletes its delimiter."
   (-let [(left . right) delimiters]
     (save-excursion
-      (goto-char (hel-pair-close-begin pair))
-      (delete-region (hel-pair-close-begin pair) (hel-pair-close-end pair))
+      (goto-char (hel-surround-pair-close-begin pair))
+      (delete-region (hel-surround-pair-close-begin pair)
+                     (hel-surround-pair-close-end pair))
       (insert right)
-      (goto-char (hel-pair-open-begin pair))
-      (delete-region (hel-pair-open-begin pair) (hel-pair-open-end pair))
+      (goto-char (hel-surround-pair-open-begin pair))
+      (delete-region (hel-surround-pair-open-begin pair)
+                     (hel-surround-pair-open-end pair))
       (insert left))))
 
 (defun hel-surround-widen (pair padding)
@@ -861,95 +967,96 @@ is. An empty string deletes its delimiter."
   the pair, on its own line.
 - A delimiter that would leave blanks at the end of its line takes them
   too.
-PADDING is that of `hel-surround-delimiters'."
-  (-let (((open-begin open-end close-begin close-end)
-          (list (hel-pair-open-begin pair) (hel-pair-open-end pair)
-                (hel-pair-close-begin pair) (hel-pair-close-end pair))))
-    (cl-flet ((eol-p (pos) (save-excursion (goto-char pos) (eolp))))
+PADDING is that of `hel-surround-alist'."
+  (let ((open-begin  (hel-surround-pair-open-begin pair))
+        (open-end    (hel-surround-pair-open-end pair))
+        (close-begin (hel-surround-pair-close-begin pair))
+        (close-end   (hel-surround-pair-close-end pair)))
+    (cl-flet ((line-end-p (pos)
+                (save-excursion (goto-char pos) (eolp))))
       (if (hel-only-text-on-lines-p (cons open-begin open-end))
-          (-setq (open-begin . open-end)
-            (hel-line-bounds (cons open-begin open-end)))
+          (-setq (open-begin . open-end) (hel-line-bounds
+                                          (cons open-begin open-end)))
         (when (eq padding t)
-          (setq open-end (min (hel-after-blanks open-end 1) close-begin)))
-        (when (eol-p open-end)
+          (setq open-end (min (hel-after-blanks open-end 1)
+                              close-begin)))
+        (when (line-end-p open-end)
           (setq open-begin (hel-after-blanks open-begin -1))))
       (if (hel-only-text-on-lines-p (cons close-begin close-end))
-          (-setq (close-begin . close-end)
-            (hel-line-bounds (cons close-begin close-end)))
+          (-setq (close-begin . close-end) (hel-line-bounds
+                                            (cons close-begin close-end)))
         (let* ((line-rest (hel-after-blanks close-end 1))
-               (eol? (eol-p line-rest)))
+               (eol? (line-end-p line-rest)))
           (when (or (eq padding t) eol?)
-            (setq close-begin
-                  (max (hel-after-blanks close-begin -1) open-end)))
+            (setq close-begin (max open-end
+                                   (hel-after-blanks close-begin -1))))
           (when eol?
             (setq close-end line-rest)))))
-    (hel-pair-create open-begin open-end close-begin close-end)))
+    (hel-surround-pair-create open-begin open-end close-begin close-end)))
 
 (defun hel--pair-on-own-lines-p (pair)
   "Return non-nil if a delimiter of PAIR covers whole lines."
   (save-excursion
     (cl-flet ((line-start-p (pos) (goto-char pos) (bolp)))
-      (or (and (line-start-p (hel-pair-open-begin pair))
-               (line-start-p (hel-pair-open-end pair)))
-          (and (line-start-p (hel-pair-close-begin pair))
-               (or (line-start-p (hel-pair-close-end pair))
-                   (= (hel-pair-close-end pair) (point-max))))))))
-
-(cl-defun hel-surround-read-tag (&optional (prompt "tag: "))
-  "Read an HTML tag with PROMPT and return the cons cell (OPENING . CLOSING).
-The input is a tag name with optional attributes, such as `div class=\"box\"'."
-  (let* ((input (string-trim (read-string prompt)))
-         (name (car (split-string input))))
-    (unless name
-      (user-error "Empty tag name"))
-    (cons (concat "<" input ">")
-          (concat "</" name ">"))))
+      (or (and (line-start-p (hel-surround-pair-open-begin pair))
+               (line-start-p (hel-surround-pair-open-end pair)))
+          (and (line-start-p (hel-surround-pair-close-begin pair))
+               (or (line-start-p (hel-surround-pair-close-end pair))
+                   (= (hel-surround-pair-close-end pair) (point-max))))))))
 
 ;;; Selecting pairs
 
-(defun hel-mark-pair (char side count)
+(defun hel-surround-select-pair (char side count)
   "Select the pair of the key CHAR at the cursor, inner or around as SIDE says.
 SIDE is `:inner' for what `mi' selects, and `:around' for what `ma'
 selects. COUNT goes COUNT - 1 pairs further outward.
 
 At a bare cursor, take the pair at the cursor character, see
-`hel-pair-at': on `(' that is the pair that this `(' opens. With a
-longer selection, or with a selection that the previous command of a
-chain made, as `hel-selection-history' records it, take the smallest
+`hel-surround-pair-at': on `(' that is the pair that this `(' opens.
+With a longer selection, or with a selection that the previous command
+of a chain made, as `hel-selection-history' records it, take the smallest
 pair whose SIDE holds the selection and is larger, so a repeated `mi('
-grows outward also from a pair text of one character.
-When no pair holds the selection, as for quotes, which do not nest, take
-the pair at the cursor: so `ma\"' then `mi\"' selects the inside of the
-same string."
+grows outward also from a pair text of one character. When continuing
+a chain, keep whitespace in the current bounds so that the same quoted
+text cannot count as a larger selection. When no pair on SIDE holds the
+selection, take the pair at the cursor. This lets `ma\"'followed by `mi\"'
+select the inside of the same string."
   (let* ((selection (hel-selection))
          (trimmed (hel-trimmed-selection selection))
          (head (-some-> trimmed (hel-selection-head)))
-         (producer (or (and head (hel-pair-producer char head))
+         (producer (or (if head
+                           (hel-surround-pair-producer char head))
                        (user-error "No %c pair here" char))))
     (hel--sync-selection-history)
-    (cl-flet ((side-bounds (pair)
+    (cl-flet ((side-bounds (pair producer)
                 (if (eq side :inner)
-                    (hel-pair-text-bounds producer pair)
-                  (hel-pair-outer-bounds pair))))
+                    (hel-surround-pair-text-bounds producer pair)
+                  (hel-surround-pair-outer-bounds pair))))
       (let* ((before (hel--selection-entry))
-             (bounds (and (or (not (hel-bare-cursor-p selection))
-                              hel-selection-history)
-                          (hel-selection-bounds trimmed)))
-             (pair (or (when bounds
-                         (cl-loop for pair = (hel-pair-at producer (car bounds))
-                                  then (hel-pair-parent producer pair)
-                                  while pair
-                                  when (hel-range-strictly-inside-p
-                                        bounds (side-bounds pair))
-                                  return pair))
-                       (hel-pair-at producer head))))
-        (when pair
-          (cl-loop repeat (1- count)
-                   for parent = (hel-pair-parent producer pair)
-                   while parent
-                   do (setq pair parent)))
-        (when pair
-          (hel--select-step before (side-bounds pair) 1))))))
+             (bounds (cond (hel-selection-history
+                            (hel-selection-bounds selection))
+                           ((not (hel-bare-cursor-p selection))
+                            (hel-selection-bounds trimmed))))
+             (match (or (when bounds
+                          (hel--pair-match-holding producer bounds #'side-bounds))
+                        (->> (hel--pair-matches-at producer head)
+                             (hel--smallest-pair-match)))))
+        (when match
+          (-let [(pair . producer) (hel--pair-match-outward producer match count)]
+            (hel--select-step before (side-bounds pair producer) 1)))))))
+
+(defun hel--pair-match-outward (producer match count)
+  "Return MATCH after up to COUNT - 1 parent steps in PRODUCER."
+  (cl-loop repeat (1- count)
+           for pair = (car match)
+           for parent = (if (eq producer (cdr match))
+                            (-some-> (hel-surround-pair-parent producer pair)
+                              (cons producer))
+                          (hel--pair-match-holding
+                           producer (hel-surround-pair-outer-bounds pair)))
+           while parent
+           do (setq match parent)
+           finally return match))
 
 ;;; .
 (provide 'hel-surround)

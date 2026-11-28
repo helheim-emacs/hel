@@ -139,11 +139,15 @@ The WORD leaves out the punctuation around itself."
 
 (hel-bench-define pair-any-bracket
   "Select the inside of the nearest bracket pair with every cursor.
-Only the parentheses hold a cursor, so the producers of the square and the
-curly brackets find no pair around it."
-  :keys "l l m i m"
+Only the parentheses hold a cursor."
+  :keys "l l m i b"
   :mode emacs-lisp-mode
   :line "(foo %d bar baz)")
+
+(hel-bench-define pair-quote
+  "Select the text inside a quote that needs its own syntax table."
+  :keys "l l m i '"
+  :line "'%d words'\n")
 
 ;; A search for the nearest thing starts with a small window and doubles
 ;; it.  The busy scenarios hold a thing near every cursor and many other

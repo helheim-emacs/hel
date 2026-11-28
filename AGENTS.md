@@ -43,7 +43,7 @@ hel-structural-editing.el     the tree level: operations on nodes, node
                               producers, the algorithms over trees
 hel-surround.el               pairs of delimiters: the pair producers of
                               brackets, quotes and HTML tags, the key tables,
-                              hel-mark-pair
+                              hel-surround-select-pair
 hel-commands.el               all interactive editing commands: motions,
                               selections, node commands, text objects
 hel-search.el                 search, replace, highlighting

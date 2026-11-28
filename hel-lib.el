@@ -173,21 +173,18 @@ that `match-beginning', `match-end' and `match-data' access."
   "Return the range between positions A and B, which can come in any order."
   (cons (min a b) (max a b)))
 
-(defun hel-range-length (range)
-  "Return the length of RANGE: a (BEGIN . END) pair."
-  (- (cdr range) (car range)))
+(cl-defun hel-range-length ((begin . end))
+  "Return the length of a (BEGIN . END) range."
+  (- end begin))
 
 (defun hel-range-strictly-inside-p (inner outer)
   "Return non-nil if the range OUTER holds the range INNER and is larger."
   (and (<= (car outer) (car inner) (cdr inner) (cdr outer))
        (not (equal inner outer))))
 
-(defun hel-range-holds-char-p (range pos)
-  "Return non-nil if RANGE holds the character at POS.
-That is, POS lies in RANGE and is not its end. RANGE is a (BEGIN . END)
-pair."
-  (and (<= (car range) pos)
-       (< pos (cdr range))))
+(cl-defun hel-char-in-range-p (pos (begin . end))
+  "Return non-nil if the char at POS is inside (BEGIN . END) half-opened range."
+  (and (<= begin pos) (< pos end)))
 
 (defun hel-char-range (pos)
   "Return the range of the character at POS.
@@ -554,10 +551,10 @@ that `hel-selection' returns, and is the selection by default."
 
 (cl-defun hel-selection-head (&optional (selection (hel-selection)))
   "Return the position of the head character of SELECTION.
-The head character is the character that the cursor covers: the last
-character of a forward selection, and the first character otherwise,
-which for a bare cursor is the character after point.  SELECTION is
-\((BEGIN . END) DIRECTION), as `hel-selection' returns it."
+The head character is the character that the cursor covers: the last character
+of a forward selection, and the first character otherwise, which for a bare
+cursor is the character after point. SELECTION is \((BEGIN . END) DIRECTION),
+as `hel-selection' returns it."
   (-let [((begin . end) dir) selection]
     (if (and dir (< 0 dir))
         (1- end)

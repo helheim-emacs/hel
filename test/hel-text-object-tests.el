@@ -25,6 +25,29 @@
 
 ;;; Text objects
 
+(ert-deftest hel-string-bounds-fall-back-to-buffer-syntax ()
+  (hel-test-with #'emacs-lisp-mode "x \"fo|o\" y"
+    (should (equal (hel-bounds-of-string-at (point)) '(3 . 8)))
+    (should (equal (hel-bounds-of-string-at 7) '(3 . 8)))
+    (should-not (hel-bounds-of-string-at 8))))
+
+(ert-deftest hel-string-bounds-use-the-tree-sitter-capture ()
+  (skip-unless (and (<= 31 emacs-major-version)
+                    (treesit-language-available-p 'python)))
+  (hel-test-with #'python-ts-mode "x = |f\"\"\"foo\"\"\"\n"
+    (should (equal (hel-bounds-of-string-at (point)) '(5 . 15)))
+    (should (equal (hel-bounds-of-string-at 14) '(5 . 15)))
+    (should-not (hel-bounds-of-string-at 15))))
+
+(ert-deftest hel-string-bounds-keep-a-tree-sitter-miss ()
+  (skip-unless (and (<= 31 emacs-major-version)
+                    (treesit-language-available-p 'python)))
+  (hel-test-with #'python-ts-mode "x = ~f|oo + ~bar\n"
+    (with-syntax-table (copy-syntax-table)
+      (modify-syntax-entry ?~ "\"")
+      (should (equal (hel--bounds-of-syntax-string-at (point)) '(5 . 13)))
+      (should-not (hel-bounds-of-string-at (point))))))
+
 (defconst hel-to--objects
   "# first
 # second
@@ -1370,7 +1393,8 @@ scan, from every position and in both directions."
   "Return the node types of each THING in the buffer, one list per thing."
   (->> (hel-treesit--capture-things thing (point-min) (point-max))
        (-map (lambda (instance)
-               (-map #'treesit-node-type (hel-thing-instance-data instance))))))
+               (->> (hel-treesit--thing-nodes instance)
+                    (-map #'treesit-node-type))))))
 
 (ert-deftest hel-treesit-node-hash-test ()
   "Two lookups of the same node find the same key of a `hel-treesit-node'

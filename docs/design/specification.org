@@ -1477,8 +1477,9 @@ definitions already hold their attributes.
 | Keys        | Pair                                 | Count and repeat |
 |-------------+--------------------------------------+------------------|
 | =mi(= =ma(=, =m(= | parentheses; also =[ { <=              | go outward       |
-| =mim= =mam=, =mb= | the closest of =( [ {=                 | go outward       |
+| =mib= =mab=, =mb= | the innermost native brackets        | go outward       |
 | =mi"= =ma"=, =m"= | double quotes; also ='= and =`=          | none             |
+| =miq= =maq=, =mq= | the innermost quotes                 | go outward when nested |
 | =mi*= =ma*=, =m*= | any other character, with itself     | when they nest   |
 | =md= =mr= + key | delete or replace the two delimiters |                  |
 | =ms= + key    | insert two delimiters                |                  |
@@ -1492,37 +1493,44 @@ a neighbour.
 
 ** Finding a pair
 
-~hel-pair-sources~ maps a key character to its sources, as ~hel-thing-sources~
-does for a thing: functions of a position that return a /pair producer/
-for a search from there, or nil. A producer answers two questions: the pair at a position, and the pair
-around a pair. A character without sources pairs with itself, as the stars
-of =*bold*=. The variable is buffer-local: Emacs Lisp maps =`= and ='= to the
+~hel-surround-alist~ gives each key character its lookup and insertion
+rules. The first entry for a key wins. Its =:source= is a function or a
+list of functions of a position. Each returns a /pair producer/ or nil if
+it does not apply there. The first source to return a producer wins.
+A producer finds the pair at a character and the parent of a pair it found.
+With no source configured, a character pairs with itself, as in =*bold*=.
+If every configured source returns nil, lookup does not fall back to the
+literal key. The table is buffer-local: Emacs Lisp maps =`= and ='= to the
 legacy quotes =`like this'=, and Org maps =*=, =/=, =_= and =+= to its emphasis.
 
-The pair at a position follows the rule of every Hel object: a pair that
-starts at the cursor wins, then a pair that ends at the cursor, then the
-innermost pair around it. So with the cursor character after =|=, in
-=(foo)|(bar)= the pair is =(bar)=, and in =(a (b)| c)= it is =(b)=.
+The innermost pair containing the cursor character wins. Every character
+of its delimiters belongs to it; the character after the closing
+delimiter does not. In =(a (b)| c)= the cursor is on the space and the pair
+is =(a (b) c)=. In =(a (b|) c)= the cursor is on the closing bracket and the
+pair is =(b)=. If no pair contains the cursor character, there is no pair
+at the cursor, even when another pair starts farther ahead.
 
 - *Strings* come from the query of the language when the buffer has
   a parser, and from the syntax table otherwise ([[*Quotes][Quotes]]).
-- *Brackets* come from the syntax table, so a bracket in a string or
-  a comment does not pair with one outside. The text of the comment or the
+- *Individual bracket keys* use the syntax table, so a bracket in a string
+  or a comment does not pair with one outside. The text of the comment or
   string at the cursor is searched first, and then the code around it: on
-  =(foo "(|" 1)=, =ma(= selects the whole list. =<= and =>= become brackets
-  through a copy of the syntax table. With a copy, the pairs come from
-  a parse of their own, which starts at the start of the defun, or of the
-  paragraph in a buffer without defuns, as for the quotes. So the cost of
-  =mi<= does not grow with the buffer, and a pair of =<= and =>= does not
-  cross a blank line in prose.
-- *Two strings*, such as =<<= and =>>=, pair up by a search of the text. With
-  =:balanced=, the nested pairs on the way are skipped. A cursor inside
-  a delimiter counts as a cursor at that delimiter. In a programming mode
-  the search stays in the defun.
+  =(foo "(|" 1)=, =ma(= selects the whole list. The string search stays
+  within the innermost string captured by the language query, or uses the
+  syntax table if that query is unavailable. =<= and =>= become
+  brackets through a separate syntax table when the mode does not treat
+  them as brackets. A parse with a separate table stays inside the enclosing
+  defun or, if none contains the cursor character, the current paragraph.
+- *Two strings*, such as =<<= and =>>=, pair up by searching the text. With
+  =:balanced=, the search skips nested pairs. By default it stays within
+  the enclosing defun or the current paragraph. A producer can give its
+  own limits or search the whole accessible buffer. A delimiter must
+  consume text. Regexps that can match overlapping occurrences do not
+  promise the same match bounds in both search directions.
 - *When both delimiters are the same text*, as the stars of =*bold*=, nothing
   tells an opening delimiter from a closing one. The pair is the nearest
   delimiter on each side, and a cursor on a delimiter may find nothing.
-- *HTML tags* =mdt= and =mrt= read a tag name; an empty name finds the
+- *HTML tags* =mdx= and =mrx= read a tag name; an empty name finds the
   nearest tags of any name. A cursor inside a tag belongs to that tag.
 - *A function* that returns the four positions around point is the quickest
   new producer, as for Org emphasis. Hel cannot tell how such pairs nest,
@@ -1538,43 +1546,79 @@ a bare cursor too. With a longer selection, =mi(= takes the smallest pair
 whose inner text holds the selection and is larger. The same rule holds
 for a selection of one character that the previous step of the chain
 made, as =mi(= on =(c)=: otherwise the next =mi(= would take the same
-pair again. So a repeated =mi(= grows outward one pair per press, and =ma(= then =mi(= selects
-inside the next pair outward. A count goes that many pairs outward, and
-stops at the outermost one. =M-i= returns to the selection before, as
-after =M-o=.
+pair again. Use the bounds recorded in the chain without trimming them,
+so a quoted selection cannot look larger than itself. A repeated =mi(=
+grows one pair per press, and =ma(= then =mi(= selects inside the next
+pair outward. A count stops at the outermost pair. =M-i= returns to the
+selection before, as after =M-o=.
 
-When no pair holds the selection, the pair at the cursor counts. Quotes do
-not nest, so this is the rule for them: =ma"= then =mi"= selects the inside of
-the same string, as in Helix.
+Each search first looks for a pair whose requested side holds the selection.
+Only then are the answers compared, so a smaller pair that crosses the
+selection cannot hide a pair that holds it. When no pair holds the selection,
+the pair at the cursor counts: =ma"= then =mi"= can select the inside of the
+same string.
+
+A composite producer uses a lookup function of a position. It returns
+matches in source order so that the later source wins on a tie. A lookup
+at the cursor compares all those matches and returns the smallest pair.
+A match keeps the pair with the producer that found it, because that producer
+knows its parent and the bounds of its inner text. Quote matches that
+have no parent of their own can still grow into a larger quote found by
+the composite. The same search compares matches from either kind of
+producer. When asked for the inner text of a pair without its match, a
+composite returns all the text between the delimiters, because the pair
+alone does not say whether its producer trims padding.
 
 =mi= of brackets leaves out the whitespace at the edges of the text, as =mi(=
 on =( foo )= selects =foo=; =mi= of other pairs keeps it, because the spaces
 inside a string belong to its text.
 
-** The closest brackets
+** The innermost brackets or quotes
 
-=mim= takes the closest pair of parentheses, square brackets and curly
-brackets: the smallest of the pairs that the three producers find, with
-the same rule at the edges. This works because brackets of the syntax table
-always nest properly. A quote of plain text and a bracket can overlap in
-part, as in =(a "b) c"=, so the closest pair leaves out quotes. =mb= is the
-short form, as =b= is in Vim's =dib=. =mdm= and =mrm= change the closest
-brackets.
+=b= finds brackets in the buffer's effective syntax. At least one
+delimiter must name the other and neither may name a different character,
+because balancing the nesting depth alone does not prove that they match.
+Angle brackets count only where the mode declares them; the individual
+bracket keys keep their own search rules.
+
+=q= considers native strings, tree-sitter strings and text quotations.
+The individual quote keys keep their own search rules; changing one does
+not change =q=. Where a tree-sitter string and a syntax search describe the
+same string, keep the tree-sitter delimiters so that prefixes and longer
+delimiters are not split. Distinct candidates still compete for the smallest
+pair. A larger pair is a parent only if it holds the whole smaller pair;
+among equally wide answers the later source wins.
+
+=mib= and its short form =mb= leave out whitespace next to the brackets.
+=miq= and its short form =mq= keep that whitespace because it belongs to the
+quoted text. =mab= and =maq= include the delimiters.
 
 ** Surround
 
 =ms= wraps the selection in the delimiters of a key, and a bare cursor
 wraps its character, as a selection of one character, and stays on it.
-=md= deletes the delimiters of a pair, and =mr= replaces them with those of another key.
-~hel-surround-delimiters~ maps a key character to its two strings and its
-/padding/, the whitespace between a delimiter and the text. A character
-without an element has itself on both sides.
+For an inline wrap of a selection longer than one character, =ms= leaves
+whitespace at the edges outside the delimiters. The selection follows the
+wrapped text and keeps its direction if it still covers more than one
+character. A selection of whitespace alone stays intact because trimming
+it would leave nothing to wrap.
+=md= deletes the delimiters of a pair, and =mr= replaces them with those
+of another key. Both find the pair at the cursor character, even when
+the selection covers more than one character.
+The key's =:delimiters= in ~hel-surround-alist~ are two strings or a
+function that returns them. Its =:padding= is the whitespace between a
+delimiter and the text. Without an insertion rule, the key character goes
+on both sides, regardless of the lookup rule. =msb= and =msq= have explicit
+insertion rules: they wrap in parentheses and double quotes, respectively,
+without padding. As replacement keys, =b= and =q= insert the same delimiters
+without changing the layout. =mdb= / =mrb= and =mdq= / =mrq= find the
+innermost brackets and quotes, respectively.
 
 | =:padding= | =ms= on an inline selection | =ms= on a linewise selection | Keys        |
 |------------+-----------------------------+------------------------------+-------------|
 | nil        | =(foo)=                     | =(foo)=                      | =)=, quotes |
 | =t=        | =( foo )=                   | each delimiter on its line   | =( [ { <=   |
-| =linewise= | =<a>foo</a>=                | each delimiter on its line   | =t=         |
+| =linewise= | =<a>foo</a>=                | each delimiter on its line   | =x=         |
 
 The padding is the rule of vim-surround: an opening bracket means the
 brackets with the whitespace inside them, and a closing bracket the bare
@@ -1586,8 +1630,9 @@ the bare brackets, so one producer serves both keys.
   goes with its whole line, for every key: =md{= and =md}= on braces on
   lines of their own leave no empty lines. Otherwise, with =:padding t=,
   the delimiter takes the blanks next to it inside the pair. No blanks stay
-  at the end of a line, as after =if (x) {= loses its brace. So =ms= then
-  =md= with the same key gives back the text.
+  at the end of a line, as after =if (x) {= loses its brace. When insertion
+  and lookup agree and =md= finds the inserted pair, =ms= then =md= with the
+  same key removes that pair and its padding.
 - *=mr= changes only the delimiters.* The layout of the pair already exists,
   so =mr([= turns =(foo)= into =[foo]= and =( foo )= into =[ foo ]=, and
   brackets on lines of their own stay there. Here Hel departs from
@@ -1599,27 +1644,20 @@ the bare brackets, so one producer serves both keys.
   block pasted into Markdown, and a linewise =ms= puts each delimiter line
   at the least indentation of the text.
 
-~hel-surround-alist~ is the obsolete form of both tables. For one release
-Hel still reads it, and an element there wins: Hel builds a producer from
-its =:remove= strings or function, and the delimiters from its =:insert=,
-where a newline in the strings stands for the padding =linewise=.
-
 ** Quotes
 
 =mi"= and =ma"= select the text between two quotes and the text with them;
 =mi'=, =ma'=, =mi`= and =ma`= do the same for their marks. They start from
 the cursor, so =ma"= then =mi"= selects the inside of the same string.
 
-A string of the major mode counts when the cursor is inside it, on a quote,
-or right after the closing quote. Where the mark is not a string quote, as
-="= in ~text-mode~, the quotes pair up from the start of the defun, with the
-same three places for the cursor. In a buffer without defuns they pair up
-from the start of the paragraph. So a stray mark, such as an apostrophe in
-prose, breaks the pairs of its own paragraph only, and the cost of the
-search does not grow with the buffer. Inside a comment, an Org table or
-a string of another mark, the search takes the nearest quote on each side,
-and a cursor on the opening quote or right after the closing one finds
-nothing.
+A string counts when the cursor covers one of its characters, including
+either quote. When the mark needs its own syntax table, the parse stays
+inside the enclosing defun or current paragraph. A stray apostrophe in
+prose then affects only its own paragraph. Inside a comment, an Org
+table or a string of another mark, the search takes the nearest quote
+on each side because the syntax does not assign those marks opening
+and closing roles there. A preceding quote pair does not claim the
+opening character of the next string, even if that string is incomplete.
 
 With a parser, the query of the language finds the strings first
 (=@string=). The first child of a string node is its opening delimiter and

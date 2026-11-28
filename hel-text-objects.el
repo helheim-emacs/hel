@@ -261,8 +261,7 @@ gap. Of nested THINGs, the innermost one wins.
 The candidates come from `hel-thing-candidates', and the gaps from
 `hel-thing-after-gap'. PRODUCER finds the things."
   (cl-flet* ((body-holds-p (instance)
-               (-> (hel-thing-instance-bounds instance)
-                   (hel-range-holds-char-p pos)))
+               (hel-char-in-range-p pos (hel-thing-instance-bounds instance)))
              (gap-before-holds-p (instance)
                (let* ((begin (hel-thing-instance-begin instance))
                       (header-begin (hel--header-comment-begin thing begin)))
@@ -390,10 +389,8 @@ a THING, and keeps the gap. PRODUCER finds the things."
   (let* ((from (- pos dir))
          (char (hel-range from pos)))
     (and (<= (point-min) from (point-max))
-         (or (equal char (hel-thing-motion-range thing producer from dir
-                                                 :begin nil))
-             (equal char (hel-thing-motion-range thing producer from dir
-                                                 :end nil))))))
+         (or (equal char (hel-thing-motion-range thing producer from dir :begin nil))
+             (equal char (hel-thing-motion-range thing producer from dir :end nil))))))
 
 (defun hel--thing-past (thing producer instance dir)
   "Return the nearest THING past INSTANCE in direction DIR, or nil."
@@ -688,8 +685,7 @@ trailing blanks, so the query covers the whitespace on both sides."
                  (min (point-max) (1+ (hel-after-whitespace pos 1))))))
     (-some->> things
       (-filter (lambda (instance)
-                 (-> (hel-thing-instance-bounds instance)
-                     (hel-range-holds-char-p pos))))
+                 (hel-char-in-range-p pos (hel-thing-instance-bounds instance))))
       (-min-by (-on #'> (-compose #'hel-range-length
                                   #'hel-thing-instance-bounds))))))
 
@@ -724,7 +720,7 @@ comments may be its header comment."
 This is the common ancestor of their parents: the parent of a single
 node, the parent of siblings, and the parent of the outer node when the
 nodes nest."
-  (->> (hel-thing-instance-data instance)
+  (->> (hel-treesit--thing-nodes instance)
        (-map #'treesit-node-parent)
        (-reduce #'hel-treesit--common-ancestor)))
 
@@ -764,7 +760,7 @@ two arguments. It lies between two things, and no query captures it."
                         ((not (treesit-node-check node 'named)))
                         (begin (treesit-node-start node))
                         (end   (treesit-node-end node))
-                        ((hel-range-holds-char-p (cons begin end) char))
+                        ((hel-char-in-range-p char (cons begin end)))
                         ((save-excursion
                            (goto-char begin)
                            (skip-syntax-forward "." end)
@@ -821,12 +817,16 @@ Each instance keeps the list of its nodes as its data."
             (push instance instances)))
         (->> instances
              (-remove (lambda (instance)
-                        (->> (hel-thing-instance-data instance)
+                        (->> (hel-treesit--thing-nodes instance)
                              (-any? (lambda (node)
                                       (->> (gethash node shadowing)
                                            (-any? (lambda (other)
                                                     (not (eq other instance))))))))))
              (nreverse))))))
+
+(defun hel-treesit--thing-nodes (instance)
+  "Return the nodes that the tree-sitter query captured for INSTANCE."
+  (hel-thing-instance-data instance))
 
 (defun hel-treesit--common-ancestor (a b)
   "Return the nearest node that is A or above A, and also B or above B.
@@ -841,7 +841,7 @@ order."
                do (puthash node t ancestors))
       (treesit-parent-until b (lambda (node) (gethash node ancestors)) t))))
 
-;;;;; Queries
+;;;;; Tree-sitter queries
 
 (defvar hel-treesit-queries-directory
   (->> (or load-file-name
@@ -981,7 +981,7 @@ before it."
                                (-some->> (hel-range (point) end)
                                  (hel-trim-whitespace-from-range)
                                  (hel-thing-apply-rules thing))))))
-              ((hel-range-holds-char-p bounds pos)))
+              ((hel-char-in-range-p pos bounds)))
     (hel-thing-instance-create bounds)))
 
 (cl-defmethod hel-thing-next (thing (producer hel-motion-producer) pos dir)
@@ -1260,7 +1260,7 @@ The fence is a bracket at the edge of a run of non-blank characters, see
 `hel-word-motion-producer'."
   (when (hel--word-bracket-p (char-after pos))
     (-let [(_ body-begin body-end _) (hel--word-body-bounds pos)]
-      (unless (hel-range-holds-char-p (cons body-begin body-end) pos)
+      (unless (hel-char-in-range-p pos (cons body-begin body-end))
         (hel-thing-instance-create (->> (cons body-begin body-end)
                                         (hel-thing-apply-rules word-thing)))))))
 
@@ -1559,7 +1559,7 @@ finds the pieces."
                             (producer hel-comment-producer) pos)
   (when-let* ((bounds (-some->> (hel--comment-run-at producer pos)
                         (hel-thing-apply-rules 'comment)))
-              ((hel-range-holds-char-p bounds pos)))
+              ((hel-char-in-range-p pos bounds)))
     (hel-thing-instance-create bounds)))
 
 (cl-defmethod hel-thing-sibling ((_thing (eql 'comment)) _producer _instance _dir)
@@ -1589,8 +1589,7 @@ finds the pieces."
   ;; The smallest comment node that holds the character at POS.
   (-some->> (hel-treesit--comment-nodes pos (cdr (hel-char-range pos)))
     (-filter (lambda (node)
-               (-> (hel-treesit-node-bounds node)
-                   (hel-range-holds-char-p pos))))
+               (hel-char-in-range-p pos (hel-treesit-node-bounds node))))
     (-min-by (-on #'> #'hel-treesit-node-length))
     (hel-treesit-node-bounds)
     (hel-trim-whitespace-from-range)))
@@ -1706,6 +1705,43 @@ the pieces."
         (setq edge (if (< dir 0) (car piece) (cdr piece))))
       edge)))
 
+;;;; String
+
+(put 'string 'hel-thing-sources (list #'hel-treesit-source
+                                      #'hel-syntax-string-source))
+
+(defun hel-bounds-of-string-at (pos)
+  "Return the bounds of the string containing the char at POS, or nil.
+Both delimiters count as part of the string."
+  (when-let* ((producer (hel-thing-producer 'string pos))
+              (instance (hel-thing-at 'string producer pos)))
+    (hel-thing-instance-bounds instance)))
+
+(defun hel-syntax-string-source (_pos)
+  "Return the producer of the strings that are defined by the syntax table."
+  'hel-syntax-string-producer)
+
+(cl-defmethod hel-thing-at ((_thing (eql 'string))
+                            (_producer (eql 'hel-syntax-string-producer))
+                            pos)
+  (-some-> (hel--bounds-of-syntax-string-at pos)
+    (hel-thing-instance-create)))
+
+(cl-defun hel--bounds-of-syntax-string-at (pos &optional (state (syntax-ppss pos)))
+  "Return the string bounds at POS from syntax parse STATE, or nil."
+  (save-excursion
+    (unless (nth 4 state)
+      (when-let* ((begin (cond ((nth 3 state)
+                                (nth 8 state))
+                               ((and (not (nth 5 state))
+                                     (< pos (point-max))
+                                     (memq (syntax-class (syntax-after pos))
+                                           '(7 15)))
+                                pos)))
+                  (end (ignore-errors (scan-sexps begin 1)))
+                  ((< pos end)))
+        (cons begin end)))))
+
 ;;;; Function
 
 (put 'function 'hel-thing-linewise t)
@@ -1765,11 +1801,11 @@ in a buffer derived from `lisp-data-mode' this source returns nil."
 The arguments of inner parentheses lie inside an argument of the outer
 ones, so the first argument found is the innermost."
   (->> (hel--parens-around pos)
-       (-some (lambda (open)
-                (-first (lambda (instance)
-                          (-> (hel-thing-instance-bounds instance)
-                              (hel-range-holds-char-p pos)))
-                        (hel--paren-arguments thing open))))))
+       (-any (lambda (open)
+               (->> (hel--paren-arguments thing open)
+                    (-find (lambda (instance)
+                             (let ((bounds (hel-thing-instance-bounds instance)))
+                               (hel-char-in-range-p pos bounds)))))))))
 
 (cl-defmethod hel-thing-next (thing (_producer hel-syntax-argument-producer)
                                     pos dir)

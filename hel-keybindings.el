@@ -344,8 +344,12 @@ use it."
   "m a >" #'hel-mark-an-angle
 
   "m b"   #'hel-mark-inner-closest-pair
-  "m i m" #'hel-mark-inner-closest-pair
-  "m a m" #'hel-mark-around-closest-pair
+  "m i b" #'hel-mark-inner-closest-pair
+  "m a b" #'hel-mark-around-closest-pair
+
+  "m q"   #'hel-mark-inner-surround
+  "m i q" #'hel-mark-inner-surround
+  "m a q" #'hel-mark-a-surround
 
   "m !"   #'hel-mark-inner-surround
   "m @"   #'hel-mark-inner-surround
