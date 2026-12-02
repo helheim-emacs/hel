@@ -113,6 +113,12 @@ The WORD leaves out the punctuation around itself."
   "Surround a word with parentheses with every cursor."
   :keys "w m s (")
 
+(hel-bench-define quote-selection
+  "Select an inner quotation and then its containing string."
+  :keys "l l l l l l l l m i q m i q"
+  :mode emacs-lisp-mode
+  :line "\"say 'inner%d' tail\"")
+
 (hel-bench-define expand-selection
   "Expand the selection of every cursor from a symbol to its enclosing form."
   :keys "l l M-o M-o"

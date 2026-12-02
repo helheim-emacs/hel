@@ -36,4 +36,5 @@
   ] @_shadowed) @class
 
 ; The strings, for the quote keys of the pair commands, such as mi".
-(raw_string_literal) @string
+(raw_string_literal
+  (raw_string_content)? @_string_body) @string

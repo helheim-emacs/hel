@@ -1747,7 +1747,7 @@ COUNT, go on to the start of the COUNT-th comment."
 ;; mi"
 (hel-define-command hel-mark-inner-double-quoted (count)
   "Select the text between the double quotes at the cursor.
-COUNT is ignored: quotes do not nest."
+COUNT goes COUNT - 1 enclosing pairs of the same mark outward."
   :multiple-cursors t
   :merge-selections t
   (interactive "p")
@@ -1756,7 +1756,7 @@ COUNT is ignored: quotes do not nest."
 ;; ma"
 (hel-define-command hel-mark-a-double-quoted (count)
   "Select the text between the double quotes at the cursor, with the quotes.
-COUNT is ignored: quotes do not nest."
+COUNT goes COUNT - 1 enclosing pairs of the same mark outward."
   :multiple-cursors t
   :merge-selections t
   (interactive "p")
@@ -1765,7 +1765,7 @@ COUNT is ignored: quotes do not nest."
 ;; mi'
 (hel-define-command hel-mark-inner-single-quoted (count)
   "Select the text between the single quotes at the cursor.
-COUNT is ignored: quotes do not nest."
+COUNT goes COUNT - 1 enclosing pairs of the same mark outward."
   :multiple-cursors t
   :merge-selections t
   (interactive "p")
@@ -1774,7 +1774,7 @@ COUNT is ignored: quotes do not nest."
 ;; ma'
 (hel-define-command hel-mark-a-single-quoted (count)
   "Select the text between the single quotes at the cursor, with the quotes.
-COUNT is ignored: quotes do not nest."
+COUNT goes COUNT - 1 enclosing pairs of the same mark outward."
   :multiple-cursors t
   :merge-selections t
   (interactive "p")
@@ -1783,7 +1783,7 @@ COUNT is ignored: quotes do not nest."
 ;; mi`
 (hel-define-command hel-mark-inner-back-quoted (count)
   "Select the text between the backquotes at the cursor.
-COUNT is ignored: quotes do not nest."
+COUNT goes COUNT - 1 enclosing pairs of the same mark outward."
   :multiple-cursors t
   :merge-selections t
   (interactive "p")
@@ -1792,7 +1792,7 @@ COUNT is ignored: quotes do not nest."
 ;; ma`
 (hel-define-command hel-mark-a-back-quoted (count)
   "Select the text between the backquotes at the cursor, with the quotes.
-COUNT is ignored: quotes do not nest."
+COUNT goes COUNT - 1 enclosing pairs of the same mark outward."
   :multiple-cursors t
   :merge-selections t
   (interactive "p")
@@ -2093,8 +2093,7 @@ will be removed. An empty prompt deletes the nearest enclosing tag."
   (interactive)
   (when-let* ((char (read-char "Delete pair: " t))
               (pos (hel-selection-head))
-              (producer (hel-surround-pair-producer char pos))
-              (pair (hel-surround-pair-at producer pos)))
+              (pair (hel--surround-edit-pair char pos)))
     (let* ((pair (hel-surround-widen pair (hel-surround--padding char)))
            (lines? (hel--pair-on-own-lines-p pair))
            (text-begin (copy-marker (hel-surround-pair-open-end pair)))
@@ -2120,8 +2119,7 @@ to replace the nearest enclosing tags regardless of their name."
   (interactive)
   (when-let* ((char (read-char "Replace pair: " t))
               (pos (hel-selection-head))
-              (producer (hel-surround-pair-producer char pos))
-              (pair (hel-surround-pair-at producer pos))
+              (pair (hel--surround-edit-pair char pos))
               (delimiters (pcase char
                             (?x (hel-surround-read-tag "With tag: "))
                             (_ (-> (read-char "With pair: " t)

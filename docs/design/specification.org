@@ -1478,7 +1478,7 @@ definitions already hold their attributes.
 |-------------+--------------------------------------+------------------|
 | =mi(= =ma(=, =m(= | parentheses; also =[ { <=              | go outward       |
 | =mib= =mab=, =mb= | the innermost native brackets        | go outward       |
-| =mi"= =ma"=, =m"= | double quotes; also ='= and =`=          | none             |
+| =mi"= =ma"=, =m"= | double quotes; also ='= and =`=          | go outward when nested             |
 | =miq= =maq=, =mq= | the innermost quotes                 | go outward when nested |
 | =mi*= =ma*=, =m*= | any other character, with itself     | when they nest   |
 | =md= =mr= + key | delete or replace the two delimiters |                  |
@@ -1552,22 +1552,15 @@ grows one pair per press, and =ma(= then =mi(= selects inside the next
 pair outward. A count stops at the outermost pair. =M-i= returns to the
 selection before, as after =M-o=.
 
-Each search first looks for a pair whose requested side holds the selection.
-Only then are the answers compared, so a smaller pair that crosses the
-selection cannot hide a pair that holds it. When no pair holds the selection,
-the pair at the cursor counts: =ma"= then =mi"= can select the inside of the
-same string.
+For =mi=, test whether the inner text holds the selection; for =ma=, test
+the whole pair. Compare sizes only after this test, so a smaller pair
+that crosses the selection cannot hide a pair that holds it. When no
+pair holds the selection, take the pair at the cursor: =ma"= then =mi"=
+can select the inside of the same string.
 
-A composite producer uses a lookup function of a position. It returns
-matches in source order so that the later source wins on a tie. A lookup
-at the cursor compares all those matches and returns the smallest pair.
-A match keeps the pair with the producer that found it, because that producer
-knows its parent and the bounds of its inner text. Quote matches that
-have no parent of their own can still grow into a larger quote found by
-the composite. The same search compares matches from either kind of
-producer. When asked for the inner text of a pair without its match, a
-composite returns all the text between the delimiters, because the pair
-alone does not say whether its producer trims padding.
+For =q=, compare the distinct quote candidates after testing containment,
+since one quote can cross another without being its parent. When two
+qualifying quotes have the same outer width, the later candidate wins.
 
 =mi= of brackets leaves out the whitespace at the edges of the text, as =mi(=
 on =( foo )= selects =foo=; =mi= of other pairs keeps it, because the spaces
@@ -1575,19 +1568,16 @@ inside a string belong to its text.
 
 ** The innermost brackets or quotes
 
-=b= finds brackets in the buffer's effective syntax. At least one
-delimiter must name the other and neither may name a different character,
-because balancing the nesting depth alone does not prove that they match.
+=b= finds brackets in the buffer's effective syntax, ignoring brackets in
+comments so they cannot close a pair in code. At least one delimiter must
+name the other and neither may name a different character, because balancing
+the nesting depth alone does not prove that they match.
 Angle brackets count only where the mode declares them; the individual
 bracket keys keep their own search rules.
 
-=q= considers native strings, tree-sitter strings and text quotations.
-The individual quote keys keep their own search rules; changing one does
-not change =q=. Where a tree-sitter string and a syntax search describe the
-same string, keep the tree-sitter delimiters so that prefixes and longer
-delimiters are not split. Distinct candidates still compete for the smallest
-pair. A larger pair is a parent only if it holds the whole smaller pair;
-among equally wide answers the later source wins.
+=q= accepts the quotation marks of its context. The explicit keys
+limit the search to their own mark; a change to one key does not change
+=q=. See [[*Quotes][Quotes]] for the scopes and the string fallback.
 
 =mib= and its short form =mb= leave out whitespace next to the brackets.
 =miq= and its short form =mq= keep that whitespace because it belongs to the
@@ -1635,7 +1625,8 @@ the bare brackets, so one producer serves both keys.
   same key removes that pair and its padding.
 - *=mr= changes only the delimiters.* The layout of the pair already exists,
   so =mr([= turns =(foo)= into =[foo]= and =( foo )= into =[ foo ]=, and
-  brackets on lines of their own stay there. Here Hel departs from
+  brackets on lines of their own stay there. A selection within the
+  delimiters stays on the same text. Here Hel departs from
   vim-surround, whose =cs([= adds spaces.
 - *Indentation follows the mode.* After a linewise =ms=, and after =md=
   removes the line of a delimiter, a mode derived from ~prog-mode~ indents
@@ -1646,30 +1637,34 @@ the bare brackets, so one producer serves both keys.
 
 ** Quotes
 
-=mi"= and =ma"= select the text between two quotes and the text with them;
-=mi'=, =ma'=, =mi`= and =ma`= do the same for their marks. They start from
-the cursor, so =ma"= then =mi"= selects the inside of the same string.
+=miq= and =maq= find the innermost balanced quotation. In text they
+search the current paragraph; in a programming mode they search the
+containing comment or the contents of the containing string. They pair
+="", '', ``, “”, ‘’, «», 「」=. In bare code the syntax search stays within
+the enclosing defun or paragraph and accepts only the ASCII marks.
 
-A string counts when the cursor covers one of its characters, including
-either quote. When the mark needs its own syntax table, the parse stays
-inside the enclosing defun or current paragraph. A stray apostrophe in
-prose then affects only its own paragraph. Inside a comment, an Org
-table or a string of another mark, the search takes the nearest quote
-on each side because the syntax does not assign those marks opening
-and closing roles there. A preceding quote pair does not claim the
-opening character of the next string, even if that string is incomplete.
+Within text, symmetric marks pair in order from the start of the search
+scope, so the gap between two complete quotations is not itself quoted.
+Distinct opening and closing marks can nest. An apostrophe between word
+chars belongs to the word and does not open or close a quotation.
+An escaped quote in a string includes the escaping backslash in its
+delimiter, so the inner selection leaves out the escape along with the
+quote. An even run of backslashes does not escape the quote that follows.
 
-With a parser, the query of the language finds the strings first
-(=@string=). The first child of a string node is its opening delimiter and
-the last child its closing one, so Python's ="""text"""= is one pair with
-three quotes on each side, and the prefix of =f"text"= belongs to the
-opening delimiter. A string counts for a key when its opening delimiter
-holds the mark of the key. Where the query finds no string of that mark,
-as in a comment, the syntax table finds the pair. Without a parser,
-Python's ="""text"""= is three strings for the syntax table: =ma"= in the
-text selects it with one quote on each side, and on the first quote it
-selects the empty string =""=. Hel adds no rules of its own for that case,
-because the parser knows the answer.
+If no quotation within a string holds the cursor or selection, the string
+itself counts if it uses an accepted mark. Both delimiters belong to the
+string, including the three quotes on each side of Python's ="""text"""=
+and the prefix of =f"text"=. When a language query identifies the string
+body, the delimiters are the spans on either side, including any tags
+on a raw string. Without a tree-sitter source, the syntax table supplies
+string bounds.
+A comment limits the search but is not itself a fallback pair. Counts
+and repeats go outward, including from an inner quotation to its string.
+
+=mi"=, =mi'= and =mi`=, and their =ma= forms, use the same rule for one
+mark. Mode-specific key settings can supply different pairs. For =mdq=
+and =mrq=, a native string fence is also editable when no quote pair
+matches, even when the mode assigns those delimiters by syntax properties.
 
 * The protocol of structural selection
 
@@ -1803,6 +1798,11 @@ A thing that has no source in a mode does not exist there: in Org mode,
 =mit= signals that no class is here. ~function~, ~comment~ and ~argument~
 have two sources each.
 
+~hel-bounds-of-thing-at~ returns the bounds of the innermost thing that holds
+the character at a position. The first applicable source decides the result,
+even when it finds nothing. The comment-specific lookup can also find a
+comment from nearby blanks outside its bounds.
+
 A node is not a thing, because no operation dispatches on a kind of node.
 The hook ~hel-node-source-functions~ finds the node producer; a major mode
 adds its own source with a buffer-local ~add-hook~, which runs before the
@@ -1813,7 +1813,9 @@ global ones. ~hel-use-lisp-nodes~ does this in the Lisp modes.
 A run producer returns a ~hel-thing-instance~: the bounds and the producer's
 own ~data~. The bounds are the value: two instances with equal bounds are
 the same thing, and only the methods of the producer read ~data~. The query
-producer keeps the captured nodes there.
+producer keeps the query match there. Only captures named for the thing
+define its bounds and parent; other captures can supply additional
+information without changing what the thing is.
 
 The rules of a thing fix the edges of the bounds that a producer found,
 through ~hel-thing-apply-rules~: a linewise thing takes its whole lines

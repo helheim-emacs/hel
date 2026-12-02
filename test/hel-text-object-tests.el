@@ -25,19 +25,36 @@
 
 ;;; Text objects
 
+(ert-deftest hel-bounds-of-thing-at-requires-the-comment-to-hold-the-char ()
+  (hel-test-with #'emacs-lisp-mode "x ;; a|\n"
+    (should (equal (hel-bounds-of-thing-at 'comment (1- (point))) '(3 . 7)))
+    (should-not (hel-bounds-of-thing-at 'comment (point)))
+    (should (equal (hel-bounds-of-comment-at (point)) '(3 . 7)))))
+
 (ert-deftest hel-string-bounds-fall-back-to-buffer-syntax ()
   (hel-test-with #'emacs-lisp-mode "x \"fo|o\" y"
-    (should (equal (hel-bounds-of-string-at (point)) '(3 . 8)))
-    (should (equal (hel-bounds-of-string-at 7) '(3 . 8)))
-    (should-not (hel-bounds-of-string-at 8))))
+    (should (equal (hel-bounds-of-thing-at 'string (point)) '(3 . 8)))
+    (should (equal (hel-bounds-of-thing-at 'string 7) '(3 . 8)))
+    (should-not (hel-bounds-of-thing-at 'string 8))))
+
+(ert-deftest hel-syntax-string-bounds-preserve-point ()
+  (hel-test-with #'emacs-lisp-mode "|x \"foo\" y"
+    (let ((state (save-excursion (syntax-ppss 5))))
+      (should (equal (hel--bounds-of-syntax-string-at 5) '(3 . 8)))
+      (should (= (point) 1))
+      (should-not (hel--bounds-of-syntax-string-at 9))
+      (should (= (point) 1))
+      (should (equal (hel--bounds-of-syntax-string-at 5 state) '(3 . 8)))
+      (should (equal (hel--bounds-of-syntax-string-at 5 nil) '(3 . 8)))
+      (should (= (point) 1)))))
 
 (ert-deftest hel-string-bounds-use-the-tree-sitter-capture ()
   (skip-unless (and (<= 31 emacs-major-version)
                     (treesit-language-available-p 'python)))
   (hel-test-with #'python-ts-mode "x = |f\"\"\"foo\"\"\"\n"
-    (should (equal (hel-bounds-of-string-at (point)) '(5 . 15)))
-    (should (equal (hel-bounds-of-string-at 14) '(5 . 15)))
-    (should-not (hel-bounds-of-string-at 15))))
+    (should (equal (hel-bounds-of-thing-at 'string (point)) '(5 . 15)))
+    (should (equal (hel-bounds-of-thing-at 'string 14) '(5 . 15)))
+    (should-not (hel-bounds-of-thing-at 'string 15))))
 
 (ert-deftest hel-string-bounds-keep-a-tree-sitter-miss ()
   (skip-unless (and (<= 31 emacs-major-version)
@@ -46,7 +63,7 @@
     (with-syntax-table (copy-syntax-table)
       (modify-syntax-entry ?~ "\"")
       (should (equal (hel--bounds-of-syntax-string-at (point)) '(5 . 13)))
-      (should-not (hel-bounds-of-string-at (point))))))
+      (should-not (hel-bounds-of-thing-at 'string (point))))))
 
 (defconst hel-to--objects
   "# first
@@ -795,7 +812,7 @@ arguments, with the same around ranges."
   (hel-test-with #'python-ts-mode
       (hel-test-mark "def f(self, a, b=[1, 2],\n      c=None):\n    return g(a, h(b, c), \"x, y\")\n" "def")
     (skip-unless (hel-treesit-text-objects-p (point)))
-    (let ((query (hel-treesit-query-producer--create))
+    (let ((query 'hel-treesit-query)
           (syntax (hel-syntax-argument-producer--create)))
       (cl-flet ((ranges (producer)
                   (cl-loop for pos from (point-min) below (point-max)
@@ -1316,26 +1333,24 @@ def last(*args, **kwargs):
 The list holds the next function, the next argument and the next comment
 from each position in both directions, and the sibling of each function
 and argument in both directions."
-  (let* ((function-producer (hel-treesit-query-producer--create))
-         (argument-producer (hel-treesit-query-producer--create))
-         (known (->> `((function ,function-producer)
-                       (argument ,argument-producer))
+  (let* ((producer 'hel-treesit-query)
+         (known (->> '(function argument)
                      (-mapcat
-                      (-lambda ((thing producer))
-                        (-map (lambda (instance) (list thing producer instance))
+                      (lambda (thing)
+                        (-map (lambda (instance) (list thing instance))
                               (hel-treesit--capture-things
                                thing (point-min) (point-max))))))))
     (append
      (cl-loop for pos from (point-min) to (point-max)
               append (cl-loop for dir in '(1 -1)
                               collect (list pos dir
-                                            (hel-thing-next 'function function-producer pos dir)
-                                            (hel-thing-next 'argument argument-producer pos dir)
+                                            (hel-thing-next 'function producer pos dir)
+                                            (hel-thing-next 'argument producer pos dir)
                                             (-some-> (hel--comment-piece-next
                                                       (hel-treesit-comment-producer--create)
                                                       pos dir)
                                               (car)))))
-     (cl-loop for (thing producer instance) in known
+     (cl-loop for (thing instance) in known
               append (cl-loop for dir in '(1 -1)
                               collect (-some-> (hel-thing-sibling thing producer instance dir)
                                         (hel-thing-instance-begin)))))))
@@ -1393,7 +1408,7 @@ scan, from every position and in both directions."
   "Return the node types of each THING in the buffer, one list per thing."
   (->> (hel-treesit--capture-things thing (point-min) (point-max))
        (-map (lambda (instance)
-               (->> (hel-treesit--thing-nodes instance)
+               (->> (hel-treesit--thing-nodes thing instance)
                     (-map #'treesit-node-type))))))
 
 (ert-deftest hel-treesit-node-hash-test ()
@@ -1454,7 +1469,7 @@ parent of siblings, and the parent of the outer node when the nodes nest."
               "               @function))\n")
     (hel-test-with #'python-ts-mode
         "|# f\ndef f(): pass\nclass C:\n    def m(self): pass\n"
-      (let ((producer (hel-treesit-query-producer--create)))
+      (let ((producer 'hel-treesit-query))
         (should (equal (->> (hel-treesit--capture-things 'function
                                                          (point-min) (point-max))
                             (-map (lambda (instance)

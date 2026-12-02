@@ -17,13 +17,16 @@
 
 (defun hel-surround-tests--check (cases)
   "Check CASES, a list of (MODE TEXT COMMAND EXPECTED).
+COMMAND is a selection function or a key sequence.
 EXPECTED is the text that COMMAND selects, or nil when COMMAND finds no
 pair and leaves the selection as it is."
   (pcase-dolist (`(,mode ,text ,command ,expected) cases)
     (ert-info ((format "%S in %S" command text))
       (hel-test-with mode text
         (let ((before (hel-selection)))
-          (funcall command 1)
+          (if (stringp command)
+              (hel-test-press! command)
+            (funcall command 1))
           (if expected
               (should (equal (hel-test-selection) expected))
             (should (equal (hel-selection) before))))))))
@@ -165,13 +168,11 @@ so a pair does not cross a blank line in a buffer without defuns."
                    (text-mode "x <a <b> c> y"
                               ,(hel-surround-brackets-producer-create ?< ?>))
                    (emacs-lisp-mode "(foo \"a\" \"b c\")\n"
-                                    ,(hel-surround-string-producer-create ?\"))
-                   ;; Quotes in a comment or in plain text pair up by
-                   ;; nearness.
+                                    ,(hel-surround-quote-producer-create ?\"))
                    (emacs-lisp-mode ";; \"d\" and \"e\"\n"
-                                    ,(hel-surround-string-producer-create ?\") t)
+                                    ,(hel-surround-quote-producer-create ?\"))
                    (text-mode "say \"one\" and \"two\""
-                              ,(hel-surround-string-producer-create ?\") t)
+                              ,(hel-surround-quote-producer-create ?\"))
                    (text-mode "x << a << b >> c >> y"
                               ,(hel-surround-text-pair-producer-create
                                 :left "<<" :right ">>" :balanced t))
@@ -183,12 +184,7 @@ so a pair does not cross a blank line in a buffer without defuns."
                                 :left "*" :right "*")
                               t)
                    (text-mode "<a><b>x</b> <c/>y</a>"
-                              ,(hel-surround-tag-producer-create ""))
-                   (emacs-lisp-mode "(a [b {c} d] (e))"
-                                    ,(hel-surround-any-producer-create
-                                      (list (hel-surround-brackets-producer-create ?\( ?\))
-                                            (hel-surround-brackets-producer-create ?\[ ?\])
-                                            (hel-surround-brackets-producer-create ?{ ?}))))))
+                              ,(hel-surround-tag-producer-create ""))))
     (ert-info ((format "%S in %S" producer text))
       (hel-test-with mode (concat "|" text)
         (should (equal (hel-surround-tests--law-failures producer same-delimiters?)
@@ -235,83 +231,75 @@ so a pair does not cross a blank line in a buffer without defuns."
               (hel-test-press! (concat "m d " input))
               (should (equal (buffer-string) before)))))))))
 
-(ert-deftest hel-surround-change-composite-pair ()
-  (hel-test-with 'emacs-lisp-mode "[\"^fo|o\"]"
-    (let ((hel-surround-alist
-           `((?z :source ,(hel-surround-any-source
-                           (hel-surround-syntax-source ?\[ ?\])
-                           (hel-surround-string-source ?\")))
-             ,@hel-surround-alist)))
-      (hel-test-expect "m r z (" "[(^fo|o)]"))))
+(ert-deftest hel-surround-change-string-keeps-the-selection ()
+  (hel-test-with #'emacs-lisp-mode "[\"^fo|o\"]"
+    (hel-test-expect "m r \" (" "[(^fo|o)]")))
 
-(ert-deftest hel-surround-aggregate-filters-before-ranking ()
-  "Section \"Going outward\": a crossing pair cannot hide a containing pair."
-  (hel-test-with #'text-mode "<[|abc>def^gh]"
-    (let ((hel-surround-alist
-           `((?z :source ,(hel-surround-any-source
-                           (hel-surround-delimiter-source "<" ">")
-                           (hel-surround-delimiter-source "[" "]"))))))
-      (hel-surround-select-pair ?z :around 1)
-      (should (equal (hel-test-render) "<^[abc>defgh]|"))))
-  (hel-test-with #'text-mode "<[a|bc>]"
-    (let* ((source (hel-surround-any-source
-                    (hel-surround-delimiter-source "<" ">")
-                    (hel-surround-delimiter-source "[" "]")))
-           (producer (funcall source (point)))
-           (pair (hel-surround-pair-at producer (point))))
-      (should (equal (hel-surround-pair-outer-bounds pair) '(2 . 8)))
-      (should-not (hel-surround-pair-parent producer pair)))))
+(ert-deftest hel-surround-quote-group-filters-before-ranking ()
+  (hel-test-with #'emacs-lisp-mode ";; ' `^foo' \"wi|der\" still`"
+    (hel-test-press! "m a q")
+    (should (equal (hel-test-selection) "`foo' \"wider\" still`"))))
 
-(ert-deftest hel-surround-aggregate-keeps-the-winning-text-bounds ()
-  "Section \"Going outward\": brackets lose padding and quotes keep their text."
-  (hel-test-with #'emacs-lisp-mode "( \" fo|o \" )"
-    (let ((hel-surround-alist
-           `((?z :source ,(hel-surround-any-source
-                           (hel-surround-syntax-source ?\( ?\))
-                           (hel-surround-string-source ?\"))))))
-      (hel-surround-select-pair ?z :inner 1)
-      (should (equal (hel-test-render) "( \"^ foo |\" )"))
-      (hel-surround-select-pair ?z :inner 1)
-      (should (equal (hel-test-render) "( ^\" foo \"| )")))))
+(ert-deftest hel-surround-quote-group-balances-prose ()
+  (dolist (marks '((?\" . ?\") (?' . ?') (?` . ?`)
+                   (?“ . ?”) (?‘ . ?’) (?« . ?») (?「 . ?」)))
+    (let ((open (car marks))
+          (close (cdr marks)))
+      (hel-test-with #'text-mode (format "%cfo|o%c" open close)
+        (hel-surround-select-pair ?q :around 1)
+        (should (equal (hel-test-selection) (format "%cfoo%c" open close))))))
+  (hel-test-with #'text-mode "\"first\" ga|p \"second\""
+    (let ((before (hel-selection)))
+      (hel-surround-select-pair ?q :around 1)
+      (should (equal (hel-selection) before))))
+  (hel-test-with #'text-mode "«first «in|ner» last»"
+    (hel-surround-select-pair ?q :inner 1)
+    (should (equal (hel-test-selection) "inner"))
+    (hel-surround-select-pair ?q :inner 1)
+    (should (equal (hel-test-selection) "first «inner» last"))))
 
-(ert-deftest hel-surround-aggregate-keeps-padding-without-a-match ()
-  "Section \"Going outward\": composite text bounds keep padding without a match."
-  (hel-test-with #'emacs-lisp-mode "( fo|o )"
-    (let* ((member (hel-surround-brackets-producer-create ?\( ?\)))
-           (producer (hel-surround-any-producer-create (list member)))
-           (pair (hel-surround-pair-at producer (point))))
-      (should (equal (hel-surround-pair-text-bounds producer pair) '(2 . 7)))
-      (should (equal (hel-surround-pair-text-bounds member pair) '(3 . 6))))))
+(ert-deftest hel-surround-quote-group-respects-context ()
+  (hel-surround-tests--check
+   '((text-mode "“fo|o\n\nbar”" "m i q" nil)
+     (text-mode "“fo|o”" hel-mark-inner-double-quoted nil)
+     (org-mode "Read «fo|o» here.\n" "m i q" "foo")
+     (emacs-lisp-mode ";; say “fo|o”\n" "m i q" "foo")
+     (emacs-lisp-mode "\"say “fo|o”\"" "m i q" "foo")
+     (emacs-lisp-mode ";; “fo|o\n\n;; bar”" "m i q" nil)
+     (emacs-lisp-mode "\"“fo|o\" \"bar”\"" "m i q" "“foo")
+     (emacs-lisp-mode "(“fo|o”)" "m i q" nil)
+     (emacs-lisp-mode "(‘foo’ `fo|o`)" "m i q" "foo"))))
 
-(ert-deftest hel-surround-aggregate-prefers-the-later-match-on-a-tie ()
-  "Section \"The innermost brackets or quotes\": later sources win ties."
-  (hel-test-with #'text-mode "<[a|bc>]"
-    (let ((angle (hel-surround-delimiter-source "<" ">"))
-          (square (hel-surround-delimiter-source "[" "]")))
-      ;; Both pairs are six chars wide, and neither contains the other.
-      (should (equal (hel-surround-pair-outer-bounds
-                      (hel-surround-pair-at
-                       (funcall (hel-surround-any-source angle square) (point))
-                       (point)))
-                     '(2 . 8)))
-      (should (equal (hel-surround-pair-outer-bounds
-                      (hel-surround-pair-at
-                       (funcall (hel-surround-any-source square angle) (point))
-                       (point)))
-                     '(1 . 7))))))
+(ert-deftest hel-surround-quotes-handle-escaped-delimiters ()
+  (dolist (text '("\"say |\\\"hello\\\".\"" "\"say \\|\"hello\\\".\""
+                  "\"say \\\"hello|\\\".\"" "\"say \\\"hello\\|\".\""))
+    (hel-test-with #'emacs-lisp-mode text
+      (hel-surround-select-pair ?q :around 1)
+      (should (equal (hel-test-selection) "\\\"hello\\\""))))
+  (dolist (mark '(?q ?\"))
+    (hel-test-with #'emacs-lisp-mode "\"say \\\"hel|lo\\\".\""
+      (hel-surround-select-pair mark :inner 1)
+      (should (equal (hel-test-selection) "hello"))
+      (hel-surround-select-pair mark :inner 1)
+      (should (equal (hel-test-selection) "say \\\"hello\\\"."))))
+  (hel-test-with #'emacs-lisp-mode "\"say \\\"hel|lo\\\\\""
+    (hel-surround-select-pair ?q :around 1)
+    (should (equal (hel-test-selection) "\"say \\\"hello\\\\\""))))
 
-(ert-deftest hel-surround-aggregate-can-include-the-quote-group ()
-  "A count walks across nested groups and uses the winning pair's text bounds."
-  (hel-test-with #'emacs-lisp-mode "( \" outer 'in|ner' text \" )"
-    (let* ((quotes (plist-get (cdr (assq ?q hel-surround-alist)) :source))
-           (hel-surround-alist
-            `((?z :source ,(hel-surround-any-source
-                            (hel-surround-any-source quotes)
-                            (hel-surround-syntax-source ?\( ?\)))))))
-      (hel-surround-select-pair ?z :inner 2)
-      (should (equal (hel-test-render) "( \"^ outer 'inner' text |\" )"))
-      (hel-surround-select-pair ?z :inner 1)
-      (should (equal (hel-test-render) "( ^\" outer 'inner' text \"| )")))))
+(ert-deftest hel-surround-quote-group-keeps-complete-tree-sitter-delimiters ()
+  (skip-unless (and (treesit-language-available-p 'python)
+                    (<= 31 emacs-major-version)))
+  (hel-test-with #'python-ts-mode "a = |\"\"\"bar\"\"\"\n"
+    (hel-test-press! "m a q")
+    (should (equal (hel-test-selection) "\"\"\"bar\"\"\"")))
+  (hel-test-with #'python-ts-mode "a = f|\"bar\"\n"
+    (hel-test-press! "m a q")
+    (should (equal (hel-test-selection) "f\"bar\"")))
+  (hel-test-with #'python-ts-mode "a = f\"\"\"say \\\"hel|lo\\\"\"\"\"\n"
+    (hel-surround-select-pair ?q :around 1)
+    (should (equal (hel-test-selection) "\\\"hello\\\""))
+    (hel-surround-select-pair ?q :around 1)
+    (should (equal (hel-test-selection) "f\"\"\"say \\\"hello\\\"\"\"\""))))
 
 (ert-deftest hel-surround-native-brackets-use-declared-mates ()
   "Section \"The innermost brackets or quotes\": depth alone is not a match."
@@ -339,8 +327,19 @@ so a pair does not cross a blank line in a buffer without defuns."
       (hel-test-press! "m i b")
       (should (equal (hel-test-render) "«fo|o]")))))
 
+(ert-deftest hel-surround-native-brackets-skip-comment-closers ()
+  "Section \"The innermost brackets or quotes\": skip closers in comments."
+  (hel-test-with #'emacs-lisp-mode "(head ( ; )\n |x))"
+    (let* ((parse-sexp-ignore-comments nil)
+           (producer 'hel-surround-brackets)
+           (pair (hel-surround-pair-at producer (point))))
+      (should (equal (hel-surround-pair-outer-bounds pair) '(7 . 16)))
+      (should (equal (hel-surround-pair-outer-bounds
+                      (hel-surround-pair-parent producer pair))
+                     '(1 . 17))))))
+
 (ert-deftest hel-surround-native-quotes-use-syntax-properties ()
-  "Section \"The innermost brackets or quotes\": any native string fence counts."
+  "Native string fences are editable, but are not quotation marks."
   (hel-test-with #'text-mode "x fo|o y"
     (setq-local parse-sexp-lookup-properties t)
     (put-text-property (point-min) (1+ (point-min))
@@ -348,7 +347,7 @@ so a pair does not cross a blank line in a buffer without defuns."
     (put-text-property (1- (point-max)) (point-max)
                        'syntax-table (string-to-syntax "|"))
     (hel-test-press! "m i q")
-    (should (equal (hel-test-render) "x^ foo |y"))
+    (should (equal (hel-test-render) "x fo|o y"))
     (hel-test-press! "m d q")
     (should (equal (buffer-string) " foo"))))
 
@@ -429,6 +428,27 @@ finds the pair."
      (python-ts-mode "a = 'b|ar'\n" hel-mark-inner-double-quoted nil)
      (python-ts-mode "a = \"it|'s\"\n" hel-mark-inner-single-quoted nil)
      (python-ts-mode "# say \"o|ne\"\n" hel-mark-inner-double-quoted "one"))))
+
+(ert-deftest hel-surround-quote-group-keeps-raw-string-delimiters ()
+  (skip-unless (<= 31 emacs-major-version))
+  (let ((cases '((rust rust-ts-mode "fn f() { let s = r#\"fo|o\"#; }" "r#\"foo\"#")
+                 (cpp c++-ts-mode "auto s = R\"tag(fo|o)tag\";" "R\"tag(foo)tag\""))))
+    (skip-unless (-some (lambda (case) (treesit-language-available-p (car case))) cases))
+    (pcase-dolist (`(,language ,mode ,text ,literal) cases)
+      (when (treesit-language-available-p language)
+        (hel-test-with mode text
+          (hel-test-press! "m i q")
+          (should (equal (hel-test-selection) "foo"))
+          (hel-test-press! "m a q")
+          (should (equal (hel-test-selection) literal)))
+        (hel-test-with mode (string-replace "fo|o" "|" text)
+          (let* ((pos (point))
+                 (producer (hel-thing-producer 'string pos))
+                 (instance (hel-thing-at 'string producer pos))
+                 (edges (hel--string-delimiters-bounds producer instance)))
+            (should (= (nth 1 edges) pos (nth 2 edges)))
+            (hel-test-press! "m a q")
+            (should (equal (hel-test-selection) (string-replace "foo" "" literal)))))))))
 
 ;;; Surround key settings
 

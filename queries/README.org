@@ -37,11 +37,14 @@ spans all of them. In C, a struct with the =;= after it is one object:
  ";" @class)
 #+end_src
 
-=@string= captures a whole string node, such as =(string)= in Python. The
-quote keys take its first child as the opening delimiter and its last child
-as the closing one, so a Python ="""text"""= is one pair with three quotes
-on each side. Where the query finds no string, as in a comment, the quote
-keys use the syntax table.
+=@string= captures a whole string node, such as =(string)= in Python. If
+the grammar marks the body rather than the delimiters, capture it as
+=@_string_body= in the same match. Hel takes the spans before and after the
+body as the delimiters, so it includes any prefixes and tags. The
+=@string= capture must still match if the grammar omits the body node.
+Without a body capture, Hel takes the first and last children that reach
+the corresponding edges as delimiters, or one char at an edge without
+such a child.
 
 Other captures start with =_=, so that Hel never reads them as objects.
 A =#match?= predicate refers to such a capture, as in

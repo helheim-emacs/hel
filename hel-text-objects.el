@@ -98,6 +98,18 @@ follow the format used by `forward-sexp'."
                             (list "No previous sexp" (point-min) (point))
                           (list "No next sexp" (point) (point-max))))))
 
+;;; Looking up things
+
+(defun hel-bounds-of-thing-at (thing pos)
+  "Return the bounds of the innermost THING holding the char at POS, or nil.
+Use the first source that supplies a producer at POS, as text object
+commands do. If that producer finds no THING, return nil without trying
+another source. If no source supplies a producer, signal a user error to
+distinguish an unavailable THING from a search that found nothing."
+  (let ((producer (hel-thing-producer thing pos)))
+    (-some-> (hel-thing-at thing producer pos)
+      (hel-thing-instance-bounds))))
+
 ;;; The protocol
 ;;;; The thing instance
 ;;
@@ -119,17 +131,17 @@ same thing: DATA is not a part of the value."
 What the producer that found the thing keeps about it.
 Only the methods of that producer read it."))
 
-(defun hel-thing-instance-bounds (self)
+(defun hel-thing-instance-bounds (instance)
   "Return the (BEGIN . END) bounds of `hel-thing-instance'."
-  (cons (hel-thing-instance-begin self)
-        (hel-thing-instance-end self)))
+  (cons (hel-thing-instance-begin instance)
+        (hel-thing-instance-end instance)))
 
-(defun hel-thing-instance-edge (self edge)
+(defun hel-thing-instance-edge (instance edge)
   "Return the position of the `hel-thing-instance' at EDGE.
 EDGE is `:begin' or `:end'."
   (cl-ecase edge
-    (:begin (hel-thing-instance-begin self))
-    (:end   (hel-thing-instance-end self))))
+    (:begin (hel-thing-instance-begin instance))
+    (:end   (hel-thing-instance-end instance))))
 
 ;;;; The rules of a thing
 
@@ -645,24 +657,17 @@ languages, in the same language.
 
 Signal a user error when no source of THING applies at POS, or when POS is nil
 because the command has no place to search from."
-  (or (if pos
-          (->> (get thing 'hel-thing-sources)
-               (-some (lambda (source) (funcall source pos)))))
-      (user-error "No %s here" thing)))
+  (or (->> (get thing 'hel-thing-sources)
+           (-some (lambda (source)
+                    (funcall source pos))))
+      (user-error "No source for %s here" thing)))
 
 ;;;; The tree-sitter query producer
-
-(cl-defstruct (hel-treesit-query-producer
-               (:constructor hel-treesit-query-producer--create)
-               (:copier nil))
-  "The producer of the things that the text object queries find.
-A query captures a thing under the name of the thing, such as `function'.
-The parent of a thing is the parent node of its match.")
 
 (defun hel-treesit-source (pos)
   "Return the producer of the tree-sitter text objects at POS, or nil."
   (if (hel-treesit-text-objects-p pos)
-      (hel-treesit-query-producer--create)))
+      'hel-treesit-query))
 
 (defun hel-treesit-text-objects-p (pos)
   "Return non-nil if the tree-sitter text objects work at POS.
@@ -675,7 +680,7 @@ and a text object query exists for the language at POS."
        (hel-treesit--query (treesit-language-at pos))
        t))
 
-(cl-defmethod hel-thing-at (thing (_producer hel-treesit-query-producer) pos)
+(cl-defmethod hel-thing-at (thing (_producer (eql 'hel-treesit-query)) pos)
   "Capture the things in the whitespace around POS.
 A linewise thing ends after its line end, while its node may end before
 trailing blanks, so the query covers the whitespace on both sides."
@@ -689,7 +694,7 @@ trailing blanks, so the query covers the whitespace on both sides."
       (-min-by (-on #'> (-compose #'hel-range-length
                                   #'hel-thing-instance-bounds))))))
 
-(cl-defmethod hel-thing-candidates (thing (producer hel-treesit-query-producer) pos)
+(cl-defmethod hel-thing-candidates (thing (producer (eql 'hel-treesit-query)) pos)
   "Return the things that hold POS, and the things next to it.
 A thing is next to POS when only whitespace and separators lie between
 them. The thing after the comments behind POS counts too, because these
@@ -709,22 +714,21 @@ comments may be its header comment."
                      (point-max))))
       (hel-treesit--capture-things thing from to))))
 
-(cl-defmethod hel-thing-next (thing (_producer hel-treesit-query-producer) pos dir)
+(cl-defmethod hel-thing-next (thing (_producer (eql 'hel-treesit-query)) pos dir)
   (hel--find-nearest (-partial #'hel-treesit--capture-things thing)
                      (if (< dir 0) pos (min (1+ pos) (point-max)))
                      dir :key #'hel-thing-instance-bounds))
 
-(cl-defmethod hel-thing-parent ( _thing (_producer hel-treesit-query-producer)
-                                 instance)
+(cl-defmethod hel-thing-parent (thing (_producer (eql 'hel-treesit-query)) instance)
   "Return the nearest node above all the nodes of INSTANCE.
 This is the common ancestor of their parents: the parent of a single
 node, the parent of siblings, and the parent of the outer node when the
 nodes nest."
-  (->> (hel-treesit--thing-nodes instance)
+  (->> (hel-treesit--thing-nodes thing instance)
        (-map #'treesit-node-parent)
        (-reduce #'hel-treesit--common-ancestor)))
 
-(cl-defmethod hel-thing-sibling ( thing (producer hel-treesit-query-producer)
+(cl-defmethod hel-thing-sibling ( thing (producer (eql 'hel-treesit-query))
                                   instance dir)
   "Skip the things that lie deeper than INSTANCE.
 Things nest, so the nearest thing may lie deeper: the method of a class comes
@@ -747,7 +751,7 @@ between two top-level functions. The search stays inside the parent node."
      thing-bound dir :limit parent-bound
      :key #'hel-thing-instance-bounds)))
 
-(cl-defmethod hel-thing-after-gap ( _thing (_producer hel-treesit-query-producer)
+(cl-defmethod hel-thing-after-gap ( _thing (_producer (eql 'hel-treesit-query))
                                     pos dir)
   "Return the end of the whitespace and the separator nodes from POS in DIR.
 A separator is an anonymous node of punctuation, such as the comma between
@@ -791,42 +795,45 @@ statement shadows a `const' declaration, which shadows the arrow function
 in it. A match never drops itself, so a pattern may also mark its own
 node, as the pattern of a struct and the `;' after it does.
 
-Each instance keeps the list of its nodes as its data."
+An instance keeps the full match so the producer's methods can read any
+of its captures without running the query again."
   (when-let* ((node (treesit-node-on begin end))
               (parser (treesit-node-parser node))
               (query (hel-treesit--query (treesit-parser-language parser))))
-    (cl-flet ((nodes (name match)
-                (-keep (-lambda ((capture . node))
-                         (if (eq capture name) node))
-                       match)))
-      (let (;; Each `_shadowed' node maps to the instances whose match
-            ;; marks it: the instances that shadow the things of the node.
-            (shadowing (make-hash-table :test 'hel-treesit-node))
-            instances)
-        ;; The sixth argument — GROUPED — exists only since Emacs 31.
-        ;; `hel-treesit-text-objects-p' keeps this call from running on an older
-        ;; Emacs, but the byte compiler still rise the argument count error.
-        (dolist (match (with-suppressed-warnings ((callargs treesit-query-capture))
-                         (treesit-query-capture parser query begin end nil t)))
-          (when-let* ((nodes (nodes thing match))
-                      (bounds (->> (hel-treesit-nodes-hull nodes)
-                                   (hel-thing-apply-rules thing)))
-                      (instance (hel-thing-instance-create bounds :data nodes)))
-            (dolist (shadowed (nodes '_shadowed match))
-              (push instance (gethash shadowed shadowing)))
-            (push instance instances)))
-        (->> instances
-             (-remove (lambda (instance)
-                        (->> (hel-treesit--thing-nodes instance)
-                             (-any? (lambda (node)
-                                      (->> (gethash node shadowing)
-                                           (-any? (lambda (other)
-                                                    (not (eq other instance))))))))))
-             (nreverse))))))
+    (let (;; Each `_shadowed' node maps to the instances whose match
+          ;; marks it: the instances that shadow the things of the node.
+          (shadowing (make-hash-table :test 'hel-treesit-node))
+          instances)
+      ;; The sixth argument — GROUPED — exists only since Emacs 31.
+      ;; `hel-treesit-text-objects-p' keeps this call from running on an older
+      ;; Emacs, but the byte compiler still rise the argument count error.
+      (dolist (match (with-suppressed-warnings ((callargs treesit-query-capture))
+                       (treesit-query-capture parser query begin end nil t)))
+        (when-let* ((nodes (hel-treesit--capture-nodes thing match))
+                    (bounds (->> (hel-treesit-nodes-hull nodes)
+                                 (hel-thing-apply-rules thing)))
+                    (instance (hel-thing-instance-create bounds :data match)))
+          (dolist (shadowed (hel-treesit--capture-nodes '_shadowed match))
+            (push instance (gethash shadowed shadowing)))
+          (push instance instances)))
+      (->> instances
+           (-remove (lambda (instance)
+                      (->> (hel-treesit--thing-nodes thing instance)
+                           (-any? (lambda (node)
+                                    (->> (gethash node shadowing)
+                                         (-any? (lambda (other)
+                                                  (not (eq other instance))))))))))
+           (nreverse)))))
 
-(defun hel-treesit--thing-nodes (instance)
-  "Return the nodes that the tree-sitter query captured for INSTANCE."
-  (hel-thing-instance-data instance))
+(defun hel-treesit--thing-nodes (thing instance)
+  "Return the nodes captured under the name THING that define INSTANCE."
+  (hel-treesit--capture-nodes thing (hel-thing-instance-data instance)))
+
+(defun hel-treesit--capture-nodes (name match)
+  "Return the nodes that the query captures under NAME in MATCH."
+  (-keep (-lambda ((capture . node))
+           (if (eq capture name) node))
+         match))
 
 (defun hel-treesit--common-ancestor (a b)
   "Return the nearest node that is A or above A, and also B or above B.
@@ -1483,6 +1490,16 @@ motion stops at the start of the first line of a paragraph."
 (put 'comment 'hel-thing-sources (list #'hel-treesit-comment-source
                                        #'hel-syntax-comment-source))
 
+(defun hel-bounds-of-comment-at (pos)
+  "Return the bounds of the comment at POS, or nil.
+POS can be inside the comment or on its edge, and also on the blanks
+around it or on the line end after it. The bounds are what `mic' selects:
+the whole lines of the comment with the line end of the last one, or only
+the comment when it follows code."
+  (when-let* ((producer (hel-thing-producer 'comment pos))
+              (range (hel--comment-run-at producer pos)))
+    (hel-thing-apply-rules 'comment range)))
+
 (cl-defstruct (hel-comment-producer (:constructor nil)
                                     (:copier nil))
   "The producer of comments.
@@ -1523,16 +1540,6 @@ Return nil when POS is in no piece. PRODUCER finds the pieces.")
   "Return the bounds of the next comment piece from POS in DIR, or nil.
 Forward, the piece starts at or after POS. Backward, it ends at or before POS.
 PRODUCER finds the pieces.")
-
-(defun hel-bounds-of-comment-at (pos)
-  "Return the bounds of the comment at POS, or nil.
-POS can be inside the comment or on its edge, and also on the blanks
-around it or on the line end after it. The bounds are what `mic' selects:
-the whole lines of the comment with the line end of the last one, or only
-the comment when it follows code."
-  (when-let* ((producer (hel-thing-producer 'comment pos))
-              (range (hel--comment-run-at producer pos)))
-    (hel-thing-apply-rules 'comment range)))
 
 (defun hel--comment-run-at (producer pos)
   "Return the bounds of the run of comment pieces at POS, or nil.
@@ -1710,26 +1717,21 @@ the pieces."
 (put 'string 'hel-thing-sources (list #'hel-treesit-source
                                       #'hel-syntax-string-source))
 
-(defun hel-bounds-of-string-at (pos)
-  "Return the bounds of the string containing the char at POS, or nil.
-Both delimiters count as part of the string."
-  (when-let* ((producer (hel-thing-producer 'string pos))
-              (instance (hel-thing-at 'string producer pos)))
-    (hel-thing-instance-bounds instance)))
-
 (defun hel-syntax-string-source (_pos)
   "Return the producer of the strings that are defined by the syntax table."
-  'hel-syntax-string-producer)
+  'hel-syntax-string)
 
 (cl-defmethod hel-thing-at ((_thing (eql 'string))
-                            (_producer (eql 'hel-syntax-string-producer))
+                            (_producer (eql 'hel-syntax-string))
                             pos)
   (-some-> (hel--bounds-of-syntax-string-at pos)
     (hel-thing-instance-create)))
 
-(cl-defun hel--bounds-of-syntax-string-at (pos &optional (state (syntax-ppss pos)))
-  "Return the string bounds at POS from syntax parse STATE, or nil."
+(defun hel--bounds-of-syntax-string-at (pos &optional state)
+  "Return the syntax string bounds at POS, or nil if no string holds it.
+When STATE is nil, parse at POS. Leave point where it was."
   (save-excursion
+    (or state (setq state (syntax-ppss pos)))
     (unless (nth 4 state)
       (when-let* ((begin (cond ((nth 3 state)
                                 (nth 8 state))
@@ -1741,6 +1743,52 @@ Both delimiters count as part of the string."
                   (end (ignore-errors (scan-sexps begin 1)))
                   ((< pos end)))
         (cons begin end)))))
+
+(defun hel-string-delimiters-bounds (pos)
+  "Return the four delimiter positions of the string at POS, or nil.
+The result is (OPEN-BEGIN OPEN-END CLOSE-BEGIN CLOSE-END)."
+  (when-let* ((producer (hel-thing-producer 'string pos))
+              (instance (hel-thing-at 'string producer pos)))
+    (hel--string-delimiters-bounds producer instance)))
+
+(cl-defgeneric hel--string-delimiters-bounds (producer instance)
+  "Return the four delimiter positions of the string, or nil.
+The result is (OPEN-BEGIN OPEN-END CLOSE-BEGIN CLOSE-END).
+PRODUCER finds string. INSTANCE is a `hel-thing-instance' of
+`string' thing.")
+
+(cl-defmethod hel--string-delimiters-bounds ((_producer (eql 'hel-treesit-query))
+                                             instance)
+  (-let* (((begin . end) (hel-thing-instance-bounds instance))
+          (node (-first-item (hel-treesit--thing-nodes 'string instance)))
+          ((first . last) (when-let* ((count (treesit-node-child-count node))
+                                      ((< 1 count)))
+                            (cons (treesit-node-child node 0)
+                                  (treesit-node-child node (1- count)))))
+          (body (alist-get '_string_body (hel-thing-instance-data instance)))
+          (open-end (cond (body
+                           (treesit-node-start body))
+                          ((and first (= begin (treesit-node-start first)))
+                           (treesit-node-end first))
+                          (t
+                           (1+ begin))))
+          (close-begin (cond (body
+                              (treesit-node-end body))
+                             ((and last (= end (treesit-node-end last)))
+                              (treesit-node-start last))
+                             (t
+                              (1- end)))))
+    (when (<= begin (1- open-end) close-begin (1- end))
+      (list begin open-end close-begin end))))
+
+(cl-defmethod hel--string-delimiters-bounds ((_producer (eql 'hel-syntax-string))
+                                             instance)
+  "Use one char at each end of the string as a delimiter."
+  (-let* (((begin . end) (hel-thing-instance-bounds instance))
+          (open-end (1+ begin))
+          (close-begin (1- end)))
+    (when (<= open-end close-begin)
+      (list begin open-end close-begin end))))
 
 ;;;; Function
 
