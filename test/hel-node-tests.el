@@ -1193,6 +1193,11 @@ string before the whole string."
     (should (equal (hel-test-steps #'hel-expand-selection-backward 3)
                    '("text" "some text" "\"some text\"")))))
 
+(ert-deftest hel-syntax-expand-from-inline-comment-delimiter ()
+  (hel-test-with #'c-mode "x; /|/\ny;\n"
+    (hel-expand-selection-backward 1)
+    (should (equal (hel-test-selection) "//"))))
+
 (ert-deftest hel-syntax-expand-on-open-paren ()
   "With the cursor on `(', the first M-o selects the whole form."
   (hel-test-with #'c-mode "f|(x, y);\n"

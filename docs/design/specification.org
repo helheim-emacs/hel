@@ -1119,20 +1119,19 @@ count even after an opening bracket, as in =int f() {  // note=.
 For both kinds of piece:
 
 - A cursor on any delimiter character is on the comment.
-- A line end and the blanks before it belong to the comment of their line,
-  so =mic= works from the end of any of its lines.
+- =mic= works from the line end and the trailing blanks. For a comment
+  after code, those characters are in its gap, not its bounds.
 - An unterminated =/* open= runs to the end of the buffer, and so does
   =;; a= on a last line without a line end.
 - A cursor on a blank line finds the comment after it, or the comment before
   it when no comment follows, as for every object.
 
-Code outside the comment producer asks for a whole comment with
-~hel-bounds-of-comment-at~, which uses the producer of ~comment~ at the
-cursor. So =J= sees a =//= comment in a =<script>= of ~mhtml-ts-mode~, where
-the HTML syntax table sees none. The comment also limits the search of =mi"=
-and =mi(= (~hel-surround.el~), so a pair can span two comment lines; the
-search uses a comment only when the comment itself holds point, not through
-its gap, or a cursor in the code below a comment would search in it.
+=J= asks for the comment at the first nonblank character of the line. It
+uses the producer of ~comment~ at that character, so it sees a =//= comment
+in a =<script>= of ~mhtml-ts-mode~, where the HTML syntax table sees none.
+=mi"= and =mi(= search the whole comment run only when it holds the cursor
+character. This lets a pair span two comment lines without searching the
+comment from its gap.
 
 *** The around range
 
@@ -1668,10 +1667,9 @@ matches, even when the mode assigns those delimiters by syntax properties.
 
 * The protocol of structural selection
 
-Every command runs one algorithm over one kind of /thing/. The word comes
-from Emacs: in ~thingatpt~ and ~treesit-thing-next~, "thing" names both
-a kind, such as ~word~, and a piece of text of that kind. "Text object"
-stays the name of the =mi= and =ma= keys.
+Every command runs one algorithm over one kind of /thing/. A name such as
+~word~ says what to look for; a thing is a piece of text that a producer
+found. "Text object" is the name of the =mi= and =ma= keys.
 
 ** The operations, and why they are enough
 
@@ -1752,10 +1750,11 @@ Every operation answers one of two questions:
 - *How are the things found?* That depends on the /producer/: a tree-sitter
   query, a motion, a comment finder, a ppss (parse-partial sexp scanner),
   the syntax table.
-- *What rules hold for this kind?* That depends on the /thing/.
+- *What rules hold for this kind?* That depends on the /name/.
 
-So every run operation takes the thing and the producer, and each method
-specializes the argument that its answer depends on:
+Lookup takes the name and producer. Operations on a found thing read its
+name when the kind matters. A method can specialize on the producer when
+the way the thing was found affects the answer:
 
 | Operation                                     | Specializes        | Example                                          |
 |-----------------------------------------------+--------------------+--------------------------------------------------|
@@ -1763,28 +1762,28 @@ specializes the argument that its answer depends on:
 | ~hel-thing-candidates~                        | producer           | a query takes the gap around the cursor at once  |
 | ~hel-thing-after-gap~                         | producer           | a query skips separator nodes, such as commas    |
 | ~hel-node-parent~ and the tree                | producer           | the parent of a tree-sitter node                 |
-| ~hel-thing-owns-header-comment-p~             | property of thing  | functions and classes own the comment above them |
-| ~hel-thing-maybe-expand-bounds-to-full-lines~ | property of thing  | a paragraph covers whole lines                   |
-| ~hel-thing-after-gap~                         | thing              | a comment after code keeps its gap on its line   |
-| ~hel-thing-gap-end-allowed-p~                 | thing              | a gap of a sentence may not end at a line end    |
+| ~hel-thing-owns-header-comment-p~             | property of name   | functions and classes own the comment above them |
+| ~hel-thing-maybe-expand-bounds-to-full-lines~ | property of name   | a paragraph covers whole lines                   |
+| ~hel-thing-after-gap~                         | name               | a comment after code keeps its gap on its line   |
+| ~hel-thing-gap-end-allowed-p~                 | name               | a gap of a sentence may not end at a line end    |
 | ~hel-thing-gap-end-allowed-p~                 | producer           | a gap of a word may not end at a separator       |
-| ~hel-thing-gap-end-allowed-p~                 | thing              | the gap before a comment after code may end      |
+| ~hel-thing-gap-end-allowed-p~                 | name               | the gap before a comment after code may end      |
 |                                               |                    | after an opening bracket                         |
-| ~hel-thing-jump-p~                            | property of thing  | a word motion does not push the mark ring        |
-| ~hel-thing-selection-direction~               | property of thing  | =mif= puts point at the start of the function    |
-| ~hel-thing-parent~                            | thing and producer | a sentence stays in its paragraph                |
+| ~hel-thing-jump-p~                            | property of name   | a word motion does not push the mark ring        |
+| ~hel-thing-selection-direction~               | property of name   | =mif= puts point at the start of the function    |
+| ~hel-thing-parent~                            | producer           | a query finds the common ancestor of the nodes   |
 | ~hel-thing-motion-range~                      | producer           | a word motion does not cross a fence             |
-| ~hel-thing-apply-rules~                       | thing              | a WORD leaves out the punctuation around it      |
-| ~hel-thing-nearest~                           | thing and producer | =miW= on a fence selects the WORD behind it      |
+| ~hel-thing-apply-rules~                       | name               | a WORD leaves out the punctuation around it      |
+| ~hel-thing-nearest~                           | name and producer  | =miW= on a fence selects the WORD behind it      |
 
-A fixed fact of a kind is a symbol property; a rule that computes is
-a method with an ~(eql 'SYMBOL)~ specializer. The finding operations take
-the thing too, because a producer builds things by their rules: the motion
+A fixed fact of a kind is a property of its name. A lookup rule can
+specialize on the name, because its operation takes the name before any
+thing exists. A producer uses these rules to find things: the motion
 producer builds a paragraph from whole lines. A producer holds no settings
 about kinds of things.
 
 A rule on how a word motion steps belongs to ~hel-word-motion-producer~,
-which serves both ~word~ and ~WORD~: a method on the thing would need one
+which serves both ~word~ and ~WORD~: a method on the name would need one
 copy per symbol. The two kinds differ only in the body: a run of word
 characters or of punctuation for ~word~, a run of non-blank characters for
 ~WORD~. Each motion passes its body to one shared step, which holds the
@@ -1799,9 +1798,11 @@ A thing that has no source in a mode does not exist there: in Org mode,
 have two sources each.
 
 ~hel-bounds-of-thing-at~ returns the bounds of the innermost thing that holds
-the character at a position. The first applicable source decides the result,
-even when it finds nothing. The comment-specific lookup can also find a
-comment from nearby blanks outside its bounds.
+the character at a position, for comments as for other things. The first
+applicable source decides the result, even when it finds nothing. Sentence
+motion and syntax-based expansion look up a comment at the start reported by
+the syntax parser, so they can recover its bounds even when the position
+that the parser examined is just past the comment.
 
 A node is not a thing, because no operation dispatches on a kind of node.
 The hook ~hel-node-source-functions~ finds the node producer; a major mode
@@ -1810,12 +1811,11 @@ global ones. ~hel-use-lisp-nodes~ does this in the Lisp modes.
 
 ** The found thing
 
-A run producer returns a ~hel-thing-instance~: the bounds and the producer's
-own ~data~. The bounds are the value: two instances with equal bounds are
-the same thing, and only the methods of the producer read ~data~. The query
-producer keeps the query match there. Only captures named for the thing
-define its bounds and parent; other captures can supply additional
-information without changing what the thing is.
+A run producer returns a ~hel-thing~ with the requested name, the bounds,
+and any data its own methods need. Within one search, equal bounds identify
+the same thing regardless of the producer's data. The query producer keeps
+the full match: captures under the thing's name define its bounds and parent;
+other captures may supply information without defining the thing.
 
 The rules of a thing fix the edges of the bounds that a producer found,
 through ~hel-thing-apply-rules~: a linewise thing takes its whole lines
@@ -1824,11 +1824,11 @@ the punctuation around it. A producer applies the rules before it compares
 bounds with a position, because the user sees the fixed bounds. So
 a ~WORD~ trims its punctuation whichever producer found it.
 
-The instance is a struct and not a plist, so a wrong value fails at once
-with ~wrong-type-argument~. It is not an EIEIO class: creating one takes
-about 3400 ns against 19 ns, and the query producer creates one per match.
-The kind of a thing stays a symbol, because the finding operations need the
-kind before any instance exists.
+Lookup takes a name. Once a thing has been found, operations such as finding
+its parent or sibling take the thing without repeating its name. They still
+take the producer, which knows how to interpret its data or find more things.
+Word motions do not build things: the word motion producer can compute the
+range directly, including the stops at fences.
 
 ** The finding operations have two levels
 
@@ -1836,7 +1836,7 @@ kind before any instance exists.
 ┌────────────────────────────────────────────────────────────────────┐
 │ Run    at, candidates, next, sibling, after-gap,                   │
 │        gap-end-allowed-p, parent, around, edge, nearest            │
-│        value:      hel-thing-instance, the same for every producer │
+│        value:      hel-thing, the same for every producer          │
 │        producers:  motion, query, comment, syntax argument         │
 │        things:     word, WORD, sentence, paragraph, function,      │
 │                    class, argument, entry, comment                 │
@@ -1851,8 +1851,9 @@ kind before any instance exists.
 #+end_example
 
 A /run producer/ gives things one after another; its operations are the
-~hel-thing-*~ generics, and they take the thing and the producer. A /tree
-producer/ knows the parent and the children of a node; its operations are
+~hel-thing-*~ generics, and they take the producer and either a name or
+a found thing. A /tree producer/ knows the parent and the children of a
+node; its operations are
 the ~hel-node-*~ generics, and they take only the producer, because a tree
 of any kind is a tree of nodes.
 
@@ -1870,6 +1871,7 @@ C++.
 
 The laws of the primitives, checked on every model:
 
+- Lookup returns only things with the name it was asked to find.
 - ~hel-thing-at~ returns an object R that holds the character at POS:
   =begin(R) <= POS < end(R)=.
 - ~hel-thing-next~ forward returns an object that starts after POS, and
@@ -1911,11 +1913,9 @@ struct ~hel-comment-producer~:
 |-------------------------------+------------------------------------------------------|
 | the comment at a position     | the piece under it, joined with the pieces on the    |
 |                               | lines above and below while each one fills its line  |
-| ~hel-thing-at~ of ~comment~   | the comment at the position, or at the one before it |
+| ~hel-thing-at~ of ~comment~   | the joined comment whose bounds hold the character   |
 | ~hel-thing-next~ of ~comment~ | the comment of the next piece, until one lies past   |
 |                               | the position                                         |
-| ~hel-bounds-of-comment-at~    | the comment at a position, for code outside the      |
-|                               | producer: header comments, =J=, the limits of =mi"=  |
 | =mic=, =mac=, =]c=, =[c=      | the run algorithms over =at= and =next=              |
 
 The two operations are the minimum for the same reason as =at= and =next=

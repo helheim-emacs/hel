@@ -303,7 +303,7 @@ parse from START so that its state does not enter the cache."
 
 (cl-defmethod hel-surround-pair-at ((producer hel-surround-brackets-producer) pos)
   "Search the text of the comment or the string at POS first."
-  (let ((limits (or (hel-bounds-of-comment-at pos)
+  (let ((limits (or (hel-bounds-of-thing-at 'comment pos)
                     (hel-bounds-of-thing-at 'string pos))))
     (or (when limits
           (hel-surround-pair-at (hel--literal-bracket-producer producer limits)
@@ -314,7 +314,7 @@ parse from START so that its state does not enter the cache."
                                         pair)
   "Search the text of the comment or the string of PAIR first."
   (let* ((pos (hel-surround-pair-open-begin pair))
-         (limits (or (hel-bounds-of-comment-at pos)
+         (limits (or (hel-bounds-of-thing-at 'comment pos)
                      (hel-bounds-of-thing-at 'string pos))))
     (or (when (and limits (< (car limits) pos))
           (hel-surround-pair-parent (hel--literal-bracket-producer producer limits)

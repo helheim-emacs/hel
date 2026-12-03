@@ -875,7 +875,7 @@ is."
         ;; All these `let' bindings moves point.
         (let ((in-comment? (progn (move-beginning-of-line nil)
                                   (skip-chars-forward " \t")
-                                  (hel-bounds-of-comment-at (point))))
+                                  (hel-bounds-of-thing-at 'comment (point))))
               (ubeg (progn (forward-line 1)
                            (line-beginning-position)))
               (uend (progn (forward-line (1- count))

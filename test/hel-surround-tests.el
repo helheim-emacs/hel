@@ -49,8 +49,9 @@ pair and leaves the selection as it is."
      (emacs-lisp-mode "(foo \"a|b\" c)" hel-mark-a-paren "(foo \"ab\" c)")
      (emacs-lisp-mode ";; (a| b) end\n" hel-mark-inner-paren "a b")
      (emacs-lisp-mode ";; (a| b) end\n" hel-mark-a-paren "(a b)")
-     ;; The comment holds no pair, so the search goes on around the comment.
-     (emacs-lisp-mode "(x ;; b|\n y)" hel-mark-a-paren "(x ;; b\n y)"))))
+     ;; At the end of an inline comment, search the surrounding code.
+     (emacs-lisp-mode "(x ;; b|\n y)" hel-mark-a-paren "(x ;; b\n y)")
+     (emacs-lisp-mode "(foo ;; (x)|\n 1)" hel-mark-a-paren "(foo ;; (x)\n 1)"))))
 
 (ert-deftest hel-surround-comment-limits ()
   "A comment of several lines is the limit of the search inside it."
@@ -444,8 +445,8 @@ finds the pair."
         (hel-test-with mode (string-replace "fo|o" "|" text)
           (let* ((pos (point))
                  (producer (hel-thing-producer 'string pos))
-                 (instance (hel-thing-at 'string producer pos))
-                 (edges (hel--string-delimiters-bounds producer instance)))
+                 (thing (hel-thing-at 'string producer pos))
+                 (edges (hel--string-delimiters-bounds producer thing)))
             (should (= (nth 1 edges) pos (nth 2 edges)))
             (hel-test-press! "m a q")
             (should (equal (hel-test-selection) (string-replace "foo" "" literal)))))))))

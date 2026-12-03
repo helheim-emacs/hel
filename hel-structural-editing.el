@@ -284,10 +284,8 @@ pair, the sentence in `text-mode' and the paragraph."
       (append (->> `(,@(if on-word '(word))
                      ,@(if (derived-mode-p 'text-mode) '(sentence))
                      paragraph)
-                   (-keep (lambda (thing)
-                            (when-let* ((producer (hel-thing-producer thing pos))
-                                        (instance (hel-thing-at thing producer pos)))
-                              (hel-thing-instance-bounds instance)))))
+                   (-keep (lambda (name)
+                            (hel-bounds-of-thing-at name pos))))
               (when-let* ((on-word)
                           (symbol (progn (goto-char pos)
                                          (bounds-of-thing-at-point 'symbol))))
@@ -334,7 +332,7 @@ bounds of a comment leave out the whitespace at its edges."
             (push (cons begin end) ranges)
             (push (cons (1+ begin) (1- end)) ranges))
         ;; else comment
-        (push (-some-> (hel-bounds-of-comment-at pos)
+        (push (-some-> (hel-bounds-of-thing-at 'comment begin)
                 (hel-trim-whitespace-from-range))
               ranges)))
     (delq nil ranges)))
@@ -418,8 +416,8 @@ Return nil when POS lies in none of them."
                          ((< begin pos end)))
                (cons begin end)))
             ((nth 4 ppss) ; in comment
-             (when-let* ((comment (-some-> (hel-bounds-of-comment-at pos)
-                                    (hel-trim-whitespace-from-range)))
+             (when-let* ((comment (-some-> (hel-bounds-of-thing-at 'comment pos)
+                                           (hel-trim-whitespace-from-range)))
                          ((< (car comment) pos (cdr comment))))
                comment))
             (t

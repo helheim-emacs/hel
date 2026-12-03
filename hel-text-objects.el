@@ -100,117 +100,107 @@ follow the format used by `forward-sexp'."
 
 ;;; Looking up things
 
-(defun hel-bounds-of-thing-at (thing pos)
-  "Return the bounds of the innermost THING holding the char at POS, or nil.
-Use the first source that supplies a producer at POS, as text object
-commands do. If that producer finds no THING, return nil without trying
-another source. If no source supplies a producer, signal a user error to
-distinguish an unavailable THING from a search that found nothing."
-  (let ((producer (hel-thing-producer thing pos)))
-    (-some-> (hel-thing-at thing producer pos)
-      (hel-thing-instance-bounds))))
+(defun hel-bounds-of-thing-at (name pos)
+  "Return the bounds of the innermost thing holding the char at POS.
+NAME is a symbol that names thing."
+  (let ((producer (hel-thing-producer name pos)))
+    (-some-> (hel-thing-at name producer pos)
+      (hel-thing-bounds))))
 
 ;;; The protocol
-;;;; The thing instance
-;;
-;; A producer returns each thing that it finds as a `hel-thing-instance':
-;; the bounds of the thing and the data that the producer keeps about it.
+;;;; The found thing
 
-(cl-defstruct (hel-thing-instance
-               (:constructor hel-thing-instance-create
-                             (range &key data &aux (begin (car range))
-                                                   (end   (cdr range))))
+(cl-defstruct (hel-thing
+               (:constructor hel-thing-create
+                             (name range &key data &aux (begin (car range))
+                                                        (end   (cdr range))))
                (:copier nil))
-  "A thing that a producer found: its bounds and what the producer keeps
-about it. `hel-thing-instance-create' takes the (BEGIN . END) bounds RANGE
-of the thing and the key `:data'. Two instances with equal bounds are the
-same thing: DATA is not a part of the value."
-  (begin  nil :documentation "The start of the thing.")
-  (end    nil :documentation "The end of the thing.")
-  (data   nil :documentation "\
+  "A text object that a producer found.
+`hel-thing-create' takes the symbol NAME, the (BEGIN . END) bounds RANGE,
+and the optional key `:data'. Within a search for one name, the bounds
+identify the thing; the producer's data does not."
+  (name  nil :documentation "The symbol used to look up this kind of thing.")
+  (begin nil :documentation "The start of the thing.")
+  (end   nil :documentation "The end of the thing.")
+  (data  nil :documentation "\
 What the producer that found the thing keeps about it.
 Only the methods of that producer read it."))
 
-(defun hel-thing-instance-bounds (instance)
-  "Return the (BEGIN . END) bounds of `hel-thing-instance'."
-  (cons (hel-thing-instance-begin instance)
-        (hel-thing-instance-end instance)))
+(defun hel-thing-bounds (thing)
+  "Return the (BEGIN . END) bounds of `hel-thing'."
+  (cons (hel-thing-begin thing)
+        (hel-thing-end thing)))
 
-(defun hel-thing-instance-edge (instance edge)
-  "Return the position of the `hel-thing-instance' at EDGE.
+(defun hel-thing-edge (thing edge)
+  "Return the position of the `hel-thing' at EDGE.
 EDGE is `:begin' or `:end'."
   (cl-ecase edge
-    (:begin (hel-thing-instance-begin instance))
-    (:end   (hel-thing-instance-end instance))))
+    (:begin (hel-thing-begin thing))
+    (:end   (hel-thing-end thing))))
 
 ;;;; The rules of a thing
 
-(defun hel-thing-owns-header-comment-p (thing)
-  "Return non-nil if the comment lines above a THING belong to it."
-  (get thing 'hel-thing-owns-header-comment))
+(defun hel-thing-owns-header-comment-p (name)
+  "Return non-nil if things of NAME own their header comments."
+  (get name 'hel-thing-owns-header-comment))
 
-(defun hel-thing-jump-p (thing)
-  "Return non-nil if a motion over THING is a jump.
+(defun hel-thing-jump-p (name)
+  "Return non-nil if a motion over things of NAME is a jump.
 A jump first pushes point to the mark ring, so the user can return to the
-place where the motion started. A motion over a THING with the property
-`hel-thing-no-jump' is not a jump."
-  (not (get thing 'hel-thing-no-jump)))
+place where the motion started. The property `hel-thing-no-jump' on NAME
+disables this."
+  (not (get name 'hel-thing-no-jump)))
 
-(defun hel-thing-selection-direction (thing)
-  "Return the direction, 1 or -1, of a selection that holds one THING.
-The property `hel-thing-selection-direction' of THING sets it. Without
+(defun hel-thing-selection-direction (name)
+  "Return the direction, 1 or -1, for selecting one thing of NAME.
+The property `hel-thing-selection-direction' of NAME sets it. Without
 the property the direction is 1, forward."
-  (or (get thing 'hel-thing-selection-direction)
+  (or (get name 'hel-thing-selection-direction)
       1))
 
-(defun hel-thing-maybe-expand-bounds-to-full-lines (thing bounds)
-  "Return BOUNDS of the THING expanded to full lines when THING is linewise.
-A linewise THING has the property `hel-thing-linewise'. BOUNDS expands
-only when THING holds the only text on its lines, and then runs from the
-start of the first line to the end of the last line, with the line end.
+(defun hel-thing-maybe-expand-bounds-to-full-lines (name bounds)
+  "Expand BOUNDS to full lines when the thing is linewise and alone.
+NAME has the property `hel-thing-linewise', and the thing must be the
+only text on its lines. Otherwise return BOUNDS unchanged.
 BOUNDS is a (BEGIN . END) pair."
-  (if (and (get thing 'hel-thing-linewise)
+  (if (and (get name 'hel-thing-linewise)
            (hel-only-text-on-lines-p bounds))
       (hel-line-bounds bounds)
     bounds))
 
-(cl-defgeneric hel-thing-apply-rules (thing bounds)
-  "Return the bounds of a THING as the user sees them.
-A producer finds where a THING is in the text, and the rules of THING
-then tune its edges. BOUNDS is a (BEGIN . END) pair.
+(cl-defgeneric hel-thing-apply-rules (name bounds)
+  "Return BOUNDS of the thing adjusted by the rules for things of NAME.
+BOUNDS is a (BEGIN . END) pair found by the producer."
+  (hel-thing-maybe-expand-bounds-to-full-lines name bounds))
 
-A method tunes the edges by one rule for its kind of THING, then calls
-the next method so that the other rules apply too."
-  (hel-thing-maybe-expand-bounds-to-full-lines thing bounds))
-
-(cl-defgeneric hel-thing-parent (thing producer instance)
-  "Return the parent of INSTANCE, a THING that PRODUCER found.
+(cl-defgeneric hel-thing-parent (thing producer)
+  "Return the parent of THING, which PRODUCER found.
 Two things with `equal' parents are siblings, also when both parents are nil.
 A text object with a count, such as `2 maf', selects only siblings: it stops
 at the last sibling and never takes a thing with another parent. The parent
 can be any value, such as a tree-sitter node or the start of the parentheses
-around an argument.")
+around an argument.
 
-(cl-defmethod hel-thing-parent (_thing _producer _instance)
-  "By default, the parent is nil, so all the THINGs in the buffer are siblings."
+By default, the parent is nil.")
+
+(cl-defmethod hel-thing-parent (_thing _producer)
   nil)
 
-(cl-defgeneric hel-thing-after-gap (thing producer pos dir)
-  "Return the far edge of the gap after THING in direction DIR.
-The gap separates THING from the next thing of any kind: the comma and the
-blanks after a function argument, or the blank lines between a comment and
-a function. When no gap follows THING, return POS. Called at its own result,
-the function returns that result again. POS is the edge of THING on the side
-DIR. PRODUCER finds the things.
+(cl-defgeneric hel-thing-after-gap (name producer pos dir)
+  "Return the far edge of the gap from POS in direction DIR.
+The gap separates a thing named NAME from the next thing of any kind,
+such as the comma and blanks after a function argument. When no gap
+follows, return POS. Called at its own result, the function returns that
+result again. POS is the edge on the side DIR. PRODUCER finds the things.
 
 By default, the gap is the whitespace.")
 
-(cl-defmethod hel-thing-after-gap (_thing _producer pos dir)
+(cl-defmethod hel-thing-after-gap (_name _producer pos dir)
   (hel-after-whitespace pos dir))
 
-(cl-defgeneric hel-thing-gap-end-allowed-p (thing producer pos dir)
-  "Return non-nil if a gap after THING may end at POS in direction DIR.
-`ma' takes the gap after the THINGs only when its end is allowed, and
+(cl-defgeneric hel-thing-gap-end-allowed-p (name producer pos dir)
+  "Return non-nil if a gap for NAME may end at POS in direction DIR.
+`ma' takes the gap after the things only when its end is allowed, and
 otherwise the gap before them, see `hel-thing-around'. A gap may not end
 at a closing bracket, so deleting the last argument of a call leaves no
 comma before the bracket. POS is the far edge of a gap, see
@@ -220,7 +210,7 @@ By default, a gap may end anywhere but at an edge of the buffer and at
 a bracket: forward, before a closing bracket, and backward, after an
 opening bracket.")
 
-(cl-defmethod hel-thing-gap-end-allowed-p (_thing _producer pos dir)
+(cl-defmethod hel-thing-gap-end-allowed-p (_name _producer pos dir)
   (save-excursion
     (goto-char pos)
     (not (if (< dir 0)
@@ -231,95 +221,96 @@ opening bracket.")
 
 ;;;; The finding operations
 
-(cl-defgeneric hel-thing-at (thing producer pos)
-  "Return the THING that holds the character at POS, or nil.
-Of nested THINGs, return the innermost one. PRODUCER finds the things.")
+(cl-defgeneric hel-thing-at (name producer pos)
+  "Return the thing named NAME that holds the character at POS, or nil.
+If several things nest, return the innermost. PRODUCER finds the things.")
 
-(cl-defgeneric hel-thing-next (thing producer pos dir)
-  "Return the nearest THING from POS in direction DIR, or nil.
+(cl-defgeneric hel-thing-next (name producer pos dir)
+  "Return the nearest thing named NAME from POS in direction DIR, or nil.
 Forward, the thing starts after the character at POS. Backward, it ends
 at or before POS. Of two things that start, or end, at the same place,
 return the larger one. PRODUCER finds the things.")
 
-(cl-defgeneric hel-thing-candidates (thing producer pos)
-  "Return the THINGs that a text object command can select at POS.
-They include every THING whose body holds POS, and the nearest THINGs
+(cl-defgeneric hel-thing-candidates (name producer pos)
+  "Return the things named NAME that a text object command can select at POS.
+They include every thing whose body holds POS, and the nearest things
 whose gaps hold POS, see `hel-thing-nearest'. PRODUCER finds the things.
 
-By default, the candidates are the THING at POS, see `hel-thing-at',
-and the nearest THING on each side of POS, see `hel-thing-next'."
-  (-non-nil (list (hel-thing-at thing producer pos)
-                  (hel-thing-next thing producer pos -1)
-                  (hel-thing-next thing producer pos 1))))
+By default, the candidates are the thing at POS, see `hel-thing-at',
+and the nearest thing on each side of POS, see `hel-thing-next'."
+  (-non-nil (list (hel-thing-at name producer pos)
+                  (hel-thing-next name producer pos -1)
+                  (hel-thing-next name producer pos 1))))
 
 ;;;; Algorithms
 
-(cl-defgeneric hel-thing-sibling (thing producer instance dir)
-  "Return the sibling of INSTANCE of THING in direction DIR, or nil.
-The sibling is the nearest THING in DIR that has the same parent as
-INSTANCE, defined by `hel-thing-parent'."
-  (when-let* ((next (hel--thing-past thing producer instance dir))
-              ((equal (hel-thing-parent thing producer instance)
-                      (hel-thing-parent thing producer next))))
+(cl-defgeneric hel-thing-sibling (thing producer dir)
+  "Return the sibling of THING in direction DIR, or nil.
+A sibling has the same name and parent as THING, which PRODUCER found.
+Comments have no siblings.
+
+By default, try the nearest thing of the same name and return it if
+`hel-thing-parent' gives both things the same parent."
+  (when-let* ((next (hel--thing-past thing producer dir))
+              ((equal (hel-thing-parent thing producer)
+                      (hel-thing-parent next producer))))
     next))
 
-(cl-defgeneric hel-thing-nearest (thing producer pos)
-  "Return the THING at POS, or the nearest THING across a gap, or nil.
-A THING takes its body, its header comment and the gap before it, so on
-a gap or a header comment the THING after it wins. The last THING of its
-parent takes the gap after it too, because no THING follows to take that
-gap. Of nested THINGs, the innermost one wins.
+(cl-defgeneric hel-thing-nearest (name producer pos)
+  "Return the thing named NAME at POS or across a gap, or nil.
+A thing takes its body, its header comment and the gap before it, so on
+a gap or a header comment the thing after it wins. The last thing of its
+parent takes the gap after it too, because nothing follows to take that
+gap. Of nested things, the innermost one wins.
 
 The candidates come from `hel-thing-candidates', and the gaps from
 `hel-thing-after-gap'. PRODUCER finds the things."
-  (cl-flet* ((body-holds-p (instance)
-               (hel-char-in-range-p pos (hel-thing-instance-bounds instance)))
-             (gap-before-holds-p (instance)
-               (let* ((begin (hel-thing-instance-begin instance))
-                      (header-begin (hel--header-comment-begin thing begin)))
-                 (and (<= (hel-thing-after-gap thing producer header-begin -1)
+  (cl-flet* ((body-holds-p (thing)
+               (hel-char-in-range-p pos (hel-thing-bounds thing)))
+             (gap-before-holds-p (thing)
+               (let* ((begin (hel-thing-begin thing))
+                      (header-begin (hel--header-comment-begin thing)))
+                 (and (<= (hel-thing-after-gap name producer header-begin -1)
                           pos)
                       (< pos begin))))
-             (gap-after-holds-p (instance)
-               (let ((end (hel-thing-instance-end instance)))
-                 (<= end pos (hel-thing-after-gap thing producer end 1))))
-             (holds-p (instance)
-               (or (body-holds-p instance)
-                   (gap-before-holds-p instance)
-                   (gap-after-holds-p instance))))
-    (let* ((candidates (->> (hel-thing-candidates thing producer pos)
+             (gap-after-holds-p (thing)
+               (let ((end (hel-thing-end thing)))
+                 (<= end pos (hel-thing-after-gap name producer end 1))))
+             (holds-p (thing)
+               (or (body-holds-p thing)
+                   (gap-before-holds-p thing)
+                   (gap-after-holds-p thing))))
+    (let* ((candidates (->> (hel-thing-candidates name producer pos)
                             ;; Keep one thing of each range.
-                            (-group-by #'hel-thing-instance-bounds)
+                            (-group-by #'hel-thing-bounds)
                             (-map #'-second-item)
                             (-filter #'holds-p)))
-           (innermost
-            (->> candidates
-                 (-remove (lambda (instance)
-                            (->> candidates
-                                 (-any? (lambda (other)
-                                          (hel-range-strictly-inside-p
-                                           (hel-thing-instance-bounds other)
-                                           (hel-thing-instance-bounds instance))))))))))
+           (innermost (->> candidates
+                           (-remove (lambda (thing)
+                                      (->> candidates
+                                           (-any? (lambda (other)
+                                                    (hel-range-strictly-inside-p
+                                                     (hel-thing-bounds other)
+                                                     (hel-thing-bounds thing))))))))))
       (or (-first #'body-holds-p innermost)
           (-first #'gap-before-holds-p innermost)
           (-first #'gap-after-holds-p innermost)))))
 
-(cl-defgeneric hel-thing-around (thing producer first last)
-  "Return the range that `ma' selects of the run of THINGs from FIRST to LAST.
-The range hold the header comment of FIRST, the THINGs, and the gap after LAST.
-When no gap follows LAST, the gap before FIRST included into range instead.
-So deleting them leaves no separator and no blank line before a closing bracket.
+(cl-defgeneric hel-thing-around (first-thing last-thing producer)
+  "Return the range that `ma' selects for a run from FIRST-THING to LAST-THING.
+The range includes the header comment of FIRST-THING and the gap after
+LAST-THING. If there is no following gap or its end is not allowed, take
+the gap before FIRST-THING instead. This avoids leaving a separator
+before a closing bracket when the range is deleted.
 
-`hel-thing-owns-header-comment-p' answers if THING can have header comment,
-`hel-thing-after-gap' finds a gap, and `hel-thing-gap-end-allowed-p' decides
-where a gap may end. PRODUCER finds the things."
-  (let ((begin (->> (hel-thing-instance-begin first)
-                    (hel--header-comment-begin thing)))
-        (end (hel-thing-instance-end last)))
+FIRST-THING and LAST-THING are the things of the same name found by PRODUCER."
+  (let ((name (hel-thing-name first-thing))
+        (begin (hel--header-comment-begin first-thing))
+        (end (hel-thing-end last-thing)))
     (cl-flet ((after-gap (pos dir)
-                (let ((edge (hel-thing-after-gap thing producer pos dir)))
+                (let ((edge (hel-thing-after-gap name producer pos dir)))
                   (when (and (/= edge pos)
-                             (hel-thing-gap-end-allowed-p thing producer edge dir))
+                             (hel-thing-gap-end-allowed-p name producer edge dir))
                     ;; From a line start, the gap ends at a line start too,
                     ;; unless it ends at the edge of the buffer.
                     (save-excursion
@@ -335,51 +326,51 @@ where a gap may end. PRODUCER finds the things."
         (cons (or (after-gap begin -1) begin)
               end)))))
 
-(cl-defgeneric hel-thing-motion-range (thing producer pos count edge skip-gap?)
-  "Return the range of a motion from POS over COUNT THINGs.
-The motion runs from POS to the EDGE of the COUNT-th THING, and a negative
+(cl-defgeneric hel-thing-motion-range (name producer pos count edge skip-gap?)
+  "Return the range of a motion from POS over COUNT things named NAME.
+The motion runs from POS to the EDGE of the COUNT-th thing, and a negative
 COUNT moves backward.
 
 When SKIP-GAP? is non-nil and POS lies between things, the motion starts at
-the first THING and leaves out the gap before it.
+the first thing and leaves out the gap before it.
 
 When fewer than COUNT things exist, the motion ends at the last of them.
 A motion that keeps the gaps and goes to the starts of things goes on to
 the edge of the buffer instead, because the gap after the last thing runs
 up to there.
 
-Return nil when no THING lies in that direction. The motion to the edge
+Return nil when no thing lies in that direction. The motion to the edge
 of the buffer returns nil only when POS is already there. EDGE is
 `:begin' or `:end'. PRODUCER finds the things."
   (let* ((dir (hel-sign count))
          (count (abs count))
-         (ahead-p (lambda (instance)
-                    (let ((target (hel-thing-instance-edge instance edge)))
+         (ahead-p (lambda (thing)
+                    (let ((target (hel-thing-edge thing edge)))
                       (if (< dir 0)
                           (< target pos)
                         (< pos target)))))
          (here (when-let* ((char (if (< dir 0) (1- pos) pos))
                            ((<= (point-min) char))
                            ((< char (point-max)))
-                           (instance (hel-thing-at thing producer char))
-                           ((funcall ahead-p instance)))
-                 instance))
+                           (thing (hel-thing-at name producer char))
+                           ((funcall ahead-p thing)))
+                 thing))
          (first (or here
-                    (when-let* ((instance (hel-thing-next thing producer pos dir)))
+                    (when-let* ((thing (hel-thing-next name producer pos dir)))
                       ;; The next thing may have its EDGE at POS, as the
                       ;; paragraph that `{' starts from does: then take
                       ;; the thing after it.
-                      (if (funcall ahead-p instance)
-                          instance
-                        (hel--thing-past thing producer instance dir)))))
+                      (if (funcall ahead-p thing)
+                          thing
+                        (hel--thing-past thing producer dir)))))
          (last first)
          (found (if first 1 0))
          (buffer-edge (if (< dir 0) (point-min) (point-max))))
     (when first
       (cl-loop repeat (1- count)
-               for instance = (hel--thing-past thing producer last dir)
-               while instance
-               do (setq last instance
+               for thing = (hel--thing-past last producer dir)
+               while thing
+               do (setq last thing
                         found (1+ found))))
     (cond ((and (eq edge :begin)
                 (not skip-gap?)
@@ -388,40 +379,39 @@ of the buffer returns nil only when POS is already there. EDGE is
              (hel-range pos buffer-edge)))
           (first
            (hel-range (if (and skip-gap? (not here))
-                          (hel-thing-instance-edge first (if (< dir 0) :end :begin))
+                          (hel-thing-edge first (if (< dir 0) :end :begin))
                         pos)
-                      (hel-thing-instance-edge last edge))))))
+                      (hel-thing-edge last edge))))))
 
-(defun hel--thing-motion-stop-at-p (thing producer pos dir)
-  "Return non-nil if a motion over THINGs in direction DIR stops at POS.
-The motion stops at each edge of a THING and at each end of a gap, so
+(defun hel--thing-motion-stop-at-p (name producer pos dir)
+  "Return non-nil if a motion over NAME in direction DIR stops at POS.
+The motion stops at each edge of a thing and at each end of a gap, so
 whether POS is a stop depends on the side that the motion comes from.
 The test runs the motion over the char behind POS, to either edge of
-a THING, and keeps the gap. PRODUCER finds the things."
+a thing, and keeps the gap. PRODUCER finds the things."
   (let* ((from (- pos dir))
          (char (hel-range from pos)))
     (and (<= (point-min) from (point-max))
-         (or (equal char (hel-thing-motion-range thing producer from dir :begin nil))
-             (equal char (hel-thing-motion-range thing producer from dir :end nil))))))
+         (or (equal char (hel-thing-motion-range name producer from dir :begin nil))
+             (equal char (hel-thing-motion-range name producer from dir :end nil))))))
 
-(defun hel--thing-past (thing producer instance dir)
-  "Return the nearest THING past INSTANCE in direction DIR, or nil."
-  (hel-thing-next thing producer
+(defun hel--thing-past (thing producer dir)
+  "Return the nearest thing after THING in direction DIR, or nil.
+Look for the name of THING with PRODUCER."
+  (hel-thing-next (hel-thing-name thing) producer
                   (if (< 0 dir)
-                      (1- (hel-thing-instance-end instance))
-                    (hel-thing-instance-begin instance))
+                      (1- (hel-thing-end thing))
+                    (hel-thing-begin thing))
                   dir))
 
-(defun hel--extend-things (thing producer first last count)
+(defun hel--extend-things (first last producer count)
   "Add COUNT THINGs to the selected things from FIRST to LAST.
 A positive COUNT adds them after LAST, a negative one before FIRST.
 When fewer things exist, add the ones that exist. Return (FIRST . LAST)."
   (or last (setq last first))
   (let ((dir (hel-sign count)))
     (cl-loop repeat (abs count)
-             for next = (hel-thing-sibling thing producer
-                                           (if (< 0 dir) last first)
-                                           dir)
+             for next = (hel-thing-sibling (if (< 0 dir) last first) producer dir)
              while next
              do (if (< 0 dir)
                     (setq last next)
@@ -431,9 +421,9 @@ When fewer things exist, add the ones that exist. Return (FIRST . LAST)."
 (defvar hel--search-range-size 64
   "The size in characters of the first range of a text object search.")
 
-(cl-defun hel--find-nearest
-    (seeker pos dir &key (limit (if (< dir 0) (point-min) (point-max)))
-                         (key #'identity))
+(cl-defun hel--find-nearest (seeker pos dir
+                             &key (limit (if (< dir 0) (point-min) (point-max)))
+                                  (key #'identity))
   "Return the item nearest to POS in direction DIR, or nil.
 Forward, the item starts at or after POS. Backward, it ends at or before
 POS. Of two items that start, or end, at the same place, return the larger
@@ -479,28 +469,27 @@ near edge lies in the window. KEY maps an item to its (BEGIN . END) bounds."
                        (-min-by #'farther-p)))))
     result))
 
-(defun hel--header-comment-begin (thing pos)
-  "Return the start of the header comment of the THING that starts at POS.
-The header comment is the comment lines directly above the THING. It
-starts at the start of its first line when the THING starts at a line
-start, and at the comment text otherwise, after the indentation. Return
-POS when the THING has no header comment, or when THING owns none, see
-`hel-thing-owns-header-comment-p'."
-  (or (save-excursion
-        (goto-char pos)
-        (when-let* (((hel-thing-owns-header-comment-p thing))
-                    (line-begin (line-beginning-position))
-                    ((< (point-min) line-begin))
-                    ;; The thing is the first text on its line.
-                    ((save-excursion (hel-skip-blanks -1) (bolp)))
-                    (comment (hel-bounds-of-comment-at (1- line-begin)))
-                    ((= (cdr comment) line-begin)))
-          (if (= pos line-begin)
-              (car comment)
-            (goto-char (car comment))
-            (back-to-indentation)
-            (point))))
-      pos))
+(defun hel--header-comment-begin (thing)
+  "Return the start of the header comment of THING, or its own start.
+The header comment is the comment lines directly above THING. When
+THING starts at a line start, so does its header; otherwise the header
+starts at the comment text, after indentation."
+  (let ((pos (hel-thing-begin thing)))
+    (or (save-excursion
+          (goto-char pos)
+          (when-let* (((hel-thing-owns-header-comment-p (hel-thing-name thing)))
+                      (line-begin (line-beginning-position))
+                      ((< (point-min) line-begin))
+                      ;; The thing is the first text on its line.
+                      ((save-excursion (hel-skip-blanks -1) (bolp)))
+                      (comment (hel-bounds-of-thing-at 'comment (1- line-begin)))
+                      ((= (cdr comment) line-begin)))
+            (if (= pos line-begin)
+                (car comment)
+              (goto-char (car comment))
+              (back-to-indentation)
+              (point))))
+        pos)))
 
 ;;; Selecting things
 
@@ -548,9 +537,9 @@ a repeated key goes on from it."
     (hel--record-selection before run)
     (hel-reveal-point-when-on-top)))
 
-(defun hel-mark-text-object (thing kind count)
-  "Select COUNT THINGs at the cursor, inner or around as KIND says.
-When the previous call for THING and KIND made this selection, add COUNT
+(defun hel-mark-text-object (name kind count)
+  "Select COUNT things of NAME at the cursor, inner or around as KIND says.
+When the previous call for NAME and KIND made this selection, add COUNT
 more things. A negative COUNT adds things backward.
 
 Point stands where the selection changed. When the command selects one
@@ -562,33 +551,33 @@ KIND is:
 - `:inner' for what `mi' selects;
 - `:around' for what `ma' selects."
   (let* ((head (-some-> (hel-trimmed-selection) (hel-selection-head)))
-         (producer (hel-thing-producer thing head)))
+         (producer (hel-thing-producer name head)))
     (hel--sync-selection-history)
     (-let* ((dir (hel-sign count))
             (before (hel--selection-entry))
-            (key (list thing kind))
+            (key (list name kind))
             ((_ (run-key run-first run-last)) (car hel-selection-history))
             (extend? (equal key run-key))
             ((first . last)
              (if extend?
-                 (hel--extend-things thing producer run-first run-last count)
-               (when-let* ((instance (hel-thing-nearest thing producer head)))
-                 (hel--extend-things thing producer instance nil (- count dir))))))
+                 (hel--extend-things run-first run-last producer count)
+               (when-let* ((thing (hel-thing-nearest name producer head)))
+                 (hel--extend-things thing nil producer (- count dir))))))
       (when first
         (hel--select-step before
                           (pcase kind
                             (:inner
-                             (cons (hel-thing-instance-begin first)
-                                   (hel-thing-instance-end last)))
+                             (cons (hel-thing-begin first)
+                                   (hel-thing-end last)))
                             (:around
-                             (hel-thing-around thing producer first last)))
+                             (hel-thing-around first last producer)))
                           (if (or extend? (/= 1 (abs count)))
                               dir
-                            (hel-thing-selection-direction thing))
+                            (hel-thing-selection-direction name))
                           (list key first last))))))
 
-(defun hel-mark-to-thing-edge (thing count edge skip-gap? extend)
-  "Select from the cursor to the EDGE of the COUNT-th THING.
+(defun hel-mark-to-thing-edge (name count edge skip-gap? extend)
+  "Select from the cursor to the EDGE of the COUNT-th thing named NAME.
 A negative COUNT goes backward. EDGE and SKIP-GAP? are as in
 `hel-thing-motion-range'.
 
@@ -609,11 +598,11 @@ empty. When no thing exists in the direction, the selection stays as
 it is."
   (let* ((dir (hel-sign count))
          (selection (hel-selection))
-         (producer (hel-thing-producer thing (hel-selection-head selection))))
+         (producer (hel-thing-producer name (hel-selection-head selection))))
     (cl-flet ((motion (pos count)
                 ;; The range in the order of the motion: (START . END).
                 (-when-let ((begin . end)
-                            (hel-thing-motion-range thing producer pos count
+                            (hel-thing-motion-range name producer pos count
                                                     edge skip-gap?))
                   (if (< 0 count) (cons begin end) (cons end begin)))))
       (-when-let
@@ -635,32 +624,32 @@ it is."
                      (far  (if (< 0 dir) end begin))
                      (step (motion near dir)))
                (cond ((and step
-                           (hel--thing-motion-stop-at-p thing producer far dir))
+                           (hel--thing-motion-stop-at-p name producer far dir))
                       ;; When no thing lies past FAR, a bare cursor selects
                       ;; its character, and a selection stays.
                       (or (motion far count)
                           (and (hel-bare-cursor-p selection) step)))
                      ((= 1 (abs count)) step)
                      (t (motion near count))))))
-        (when (hel-thing-jump-p thing) (hel-push-point))
+        (when (hel-thing-jump-p name) (hel-push-point))
         (hel-move-to-pos start end extend)
         (hel-reveal-point-when-on-top)))))
 
 ;;; Producer
 
-(defun hel-thing-producer (thing pos)
-  "Return the producer of THING for a search from POS.
+(defun hel-thing-producer (name pos)
+  "Return the producer of things named NAME for a search from POS.
 The producer comes from the first source in the property `hel-thing-sources' of
-THING that returns one for POS. POS is the position that the search starts from,
+NAME that returns one for POS. POS is the position that the search starts from,
 so the source decides at the same place as the search: in a buffer with embedded
 languages, in the same language.
 
-Signal a user error when no source of THING applies at POS, or when POS is nil
+Signal a user error when no source of NAME applies at POS, or when POS is nil
 because the command has no place to search from."
-  (or (->> (get thing 'hel-thing-sources)
+  (or (->> (get name 'hel-thing-sources)
            (-some (lambda (source)
                     (funcall source pos))))
-      (user-error "No source for %s here" thing)))
+      (user-error "No source for %s here" name)))
 
 ;;;; The tree-sitter query producer
 
@@ -680,78 +669,76 @@ and a text object query exists for the language at POS."
        (hel-treesit--query (treesit-language-at pos))
        t))
 
-(cl-defmethod hel-thing-at (thing (_producer (eql 'hel-treesit-query)) pos)
+(cl-defmethod hel-thing-at (name (_producer (eql 'hel-treesit-query)) pos)
   "Capture the things in the whitespace around POS.
 A linewise thing ends after its line end, while its node may end before
 trailing blanks, so the query covers the whitespace on both sides."
   (let ((things (hel-treesit--capture-things
-                 thing
+                 name
                  (max (point-min) (1- (hel-after-whitespace pos -1)))
                  (min (point-max) (1+ (hel-after-whitespace pos 1))))))
     (-some->> things
-      (-filter (lambda (instance)
-                 (hel-char-in-range-p pos (hel-thing-instance-bounds instance))))
+      (-filter (lambda (thing)
+                 (hel-char-in-range-p pos (hel-thing-bounds thing))))
       (-min-by (-on #'> (-compose #'hel-range-length
-                                  #'hel-thing-instance-bounds))))))
+                                  #'hel-thing-bounds))))))
 
-(cl-defmethod hel-thing-candidates (thing (producer (eql 'hel-treesit-query)) pos)
+(cl-defmethod hel-thing-candidates (name (producer (eql 'hel-treesit-query)) pos)
   "Return the things that hold POS, and the things next to it.
 A thing is next to POS when only whitespace and separators lie between
 them. The thing after the comments behind POS counts too, because these
 comments may be its header comment."
   (cl-flet ((after-comments (pos)
               ;; Return the end of the comments and the whitespace forward.
-              (while-let ((comment (hel-bounds-of-comment-at pos))
-                          ((< pos (cdr comment))))
+              (while-let ((comment (hel-bounds-of-thing-at 'comment pos)))
                 (setq pos (hel-after-whitespace (cdr comment) 1)))
               pos))
-    (let ((from (max (-> (hel-thing-after-gap thing producer pos -1)
+    (let ((from (max (-> (hel-thing-after-gap name producer pos -1)
                          (1-))
                      (point-min)))
-          (to   (min (-> (hel-thing-after-gap thing producer pos 1)
+          (to   (min (-> (hel-thing-after-gap name producer pos 1)
                          (after-comments)
                          (1+))
                      (point-max))))
-      (hel-treesit--capture-things thing from to))))
+      (hel-treesit--capture-things name from to))))
 
-(cl-defmethod hel-thing-next (thing (_producer (eql 'hel-treesit-query)) pos dir)
-  (hel--find-nearest (-partial #'hel-treesit--capture-things thing)
+(cl-defmethod hel-thing-next (name (_producer (eql 'hel-treesit-query)) pos dir)
+  (hel--find-nearest (-partial #'hel-treesit--capture-things name)
                      (if (< dir 0) pos (min (1+ pos) (point-max)))
-                     dir :key #'hel-thing-instance-bounds))
+                     dir :key #'hel-thing-bounds))
 
-(cl-defmethod hel-thing-parent (thing (_producer (eql 'hel-treesit-query)) instance)
-  "Return the nearest node above all the nodes of INSTANCE.
+(cl-defmethod hel-thing-parent (thing (_producer (eql 'hel-treesit-query)))
+  "Return the nearest node above all the nodes of THING.
 This is the common ancestor of their parents: the parent of a single
 node, the parent of siblings, and the parent of the outer node when the
 nodes nest."
-  (->> (hel-treesit--thing-nodes thing instance)
+  (->> (hel-treesit--thing-nodes thing)
        (-map #'treesit-node-parent)
        (-reduce #'hel-treesit--common-ancestor)))
 
-(cl-defmethod hel-thing-sibling ( thing (producer (eql 'hel-treesit-query))
-                                  instance dir)
-  "Skip the things that lie deeper than INSTANCE.
+(cl-defmethod hel-thing-sibling (thing (producer (eql 'hel-treesit-query)) dir)
+  "Skip the things that lie deeper than THING.
 Things nest, so the nearest thing may lie deeper: the method of a class comes
 between two top-level functions. The search stays inside the parent node."
-  (let* ((parent (hel-thing-parent thing producer instance))
+  (let* ((name (hel-thing-name thing))
+         (parent (hel-thing-parent thing producer))
          (parent-bound (when (treesit-node-p parent)
                          (if (< dir 0)
                              (treesit-node-start parent)
                            (treesit-node-end parent))))
          (thing-bound (if (< dir 0)
-                          (->> (hel-thing-instance-begin instance)
-                               (hel--header-comment-begin thing))
-                        (hel-thing-instance-end instance))))
+                          (hel--header-comment-begin thing)
+                        (hel-thing-end thing))))
     (hel--find-nearest
      (lambda (begin end)
-       (->> (hel-treesit--capture-things thing begin end)
-            (-filter (lambda (instance)
-                       (treesit-node-eq (hel-thing-parent thing producer instance)
+       (->> (hel-treesit--capture-things name begin end)
+            (-filter (lambda (candidate)
+                       (treesit-node-eq (hel-thing-parent candidate producer)
                                         parent)))))
      thing-bound dir :limit parent-bound
-     :key #'hel-thing-instance-bounds)))
+     :key #'hel-thing-bounds)))
 
-(cl-defmethod hel-thing-after-gap ( _thing (_producer (eql 'hel-treesit-query))
+(cl-defmethod hel-thing-after-gap ( _name (_producer (eql 'hel-treesit-query))
                                     pos dir)
   "Return the end of the whitespace and the separator nodes from POS in DIR.
 A separator is an anonymous node of punctuation, such as the comma between
@@ -780,9 +767,9 @@ two arguments. It lies between two things, and no query captures it."
                       (after-separator dir))))
       end)))
 
-(defun hel-treesit--capture-things (thing begin end)
-  "Return the THINGs that the query finds in BEGIN..END.
-A query captures THING under its name, such as `function'. The thing is
+(defun hel-treesit--capture-things (name begin end)
+  "Return the things named NAME that the query finds in BEGIN..END.
+A query captures things under NAME, such as `function'. A thing is
 all the nodes that one match captures for it, such as a struct and the
 `;' after it, and it spans them all.
 
@@ -795,39 +782,39 @@ statement shadows a `const' declaration, which shadows the arrow function
 in it. A match never drops itself, so a pattern may also mark its own
 node, as the pattern of a struct and the `;' after it does.
 
-An instance keeps the full match so the producer's methods can read any
+A thing keeps the full match so the producer's methods can read any
 of its captures without running the query again."
   (when-let* ((node (treesit-node-on begin end))
               (parser (treesit-node-parser node))
               (query (hel-treesit--query (treesit-parser-language parser))))
-    (let (;; Each `_shadowed' node maps to the instances whose match
-          ;; marks it: the instances that shadow the things of the node.
+    (let (;; Each `_shadowed' node maps to the things whose match
+          ;; marks it: the things that shadow the things of the node.
           (shadowing (make-hash-table :test 'hel-treesit-node))
-          instances)
+          things)
       ;; The sixth argument — GROUPED — exists only since Emacs 31.
       ;; `hel-treesit-text-objects-p' keeps this call from running on an older
       ;; Emacs, but the byte compiler still rise the argument count error.
       (dolist (match (with-suppressed-warnings ((callargs treesit-query-capture))
                        (treesit-query-capture parser query begin end nil t)))
-        (when-let* ((nodes (hel-treesit--capture-nodes thing match))
+        (when-let* ((nodes (hel-treesit--capture-nodes name match))
                     (bounds (->> (hel-treesit-nodes-hull nodes)
-                                 (hel-thing-apply-rules thing)))
-                    (instance (hel-thing-instance-create bounds :data match)))
+                                 (hel-thing-apply-rules name)))
+                    (thing (hel-thing-create name bounds :data match)))
           (dolist (shadowed (hel-treesit--capture-nodes '_shadowed match))
-            (push instance (gethash shadowed shadowing)))
-          (push instance instances)))
-      (->> instances
-           (-remove (lambda (instance)
-                      (->> (hel-treesit--thing-nodes thing instance)
+            (push thing (gethash shadowed shadowing)))
+          (push thing things)))
+      (->> things
+           (-remove (lambda (thing)
+                      (->> (hel-treesit--thing-nodes thing)
                            (-any? (lambda (node)
                                     (->> (gethash node shadowing)
                                          (-any? (lambda (other)
-                                                  (not (eq other instance))))))))))
+                                                  (not (eq other thing))))))))))
            (nreverse)))))
 
-(defun hel-treesit--thing-nodes (thing instance)
-  "Return the nodes captured under the name THING that define INSTANCE."
-  (hel-treesit--capture-nodes thing (hel-thing-instance-data instance)))
+(defun hel-treesit--thing-nodes (thing)
+  "Return the nodes captured under the name of THING."
+  (hel-treesit--capture-nodes (hel-thing-name thing) (hel-thing-data thing)))
 
 (defun hel-treesit--capture-nodes (name match)
   "Return the nodes that the query captures under NAME in MATCH."
@@ -973,7 +960,7 @@ returns the same producer at every position."
   (let ((producer (hel-motion-producer--create :function motion)))
     (lambda (_pos) producer)))
 
-(cl-defmethod hel-thing-at (thing (producer hel-motion-producer) pos)
+(cl-defmethod hel-thing-at (name (producer hel-motion-producer) pos)
   "To find the start of the thing, the motion of PRODUCER goes to its end
 and back. The first backward move alone can stop elsewhere: from
 a header comment, `beginning-of-defun' goes back to the function
@@ -987,11 +974,11 @@ before it."
                                (funcall motion -1)
                                (-some->> (hel-range (point) end)
                                  (hel-trim-whitespace-from-range)
-                                 (hel-thing-apply-rules thing))))))
+                                 (hel-thing-apply-rules name))))))
               ((hel-char-in-range-p pos bounds)))
-    (hel-thing-instance-create bounds)))
+    (hel-thing-create name bounds)))
 
-(cl-defmethod hel-thing-next (thing (producer hel-motion-producer) pos dir)
+(cl-defmethod hel-thing-next (name (producer hel-motion-producer) pos dir)
   (let ((motion (hel-motion-producer-function producer)))
     (save-excursion
       (goto-char pos)
@@ -1006,13 +993,13 @@ before it."
                                (point)))
                       (bounds (-some->> (hel-range stop other)
                                 (hel-trim-whitespace-from-range)
-                                (hel-thing-apply-rules thing)))
+                                (hel-thing-apply-rules name)))
                       ((if (< 0 dir)
                            (< pos (car bounds))
                          (<= (cdr bounds) pos))))
             (setq result bounds)))
         (when result
-          (hel-thing-instance-create result))))))
+          (hel-thing-create name result))))))
 
 ;;; Things
 ;;;; Word
@@ -1151,7 +1138,7 @@ point over the body of one word."
                                 (max (point) body-begin)
                               (min (point) body-end))))))))))
 
-(cl-defmethod hel-thing-motion-range ( _thing (producer hel-word-motion-producer)
+(cl-defmethod hel-thing-motion-range ( _name (producer hel-word-motion-producer)
                                        pos count edge _skip-gap?)
   "Step over a fence and over the indentation of a line one at a time."
   (save-excursion
@@ -1164,10 +1151,9 @@ point over the body of one word."
         (let ((dir (if (< count 0) -1 1)))
           (when (and (/= 0 (hel--word-skip-fence dir))
                      (eq edge (if (< dir 0) :begin :end)))
-            ;; `e' and `b' take the blanks before the word into the step,
-            ;; and the blanks after a bracket fence are those blanks.
-            ;; A separator keeps the blanks on both sides: they pad
-            ;; a table cell.
+            ;; `e' and `b' take the blanks before the word into the step, and
+            ;; the blanks after a bracket fence are those blanks. A separator
+            ;; keeps the blanks on both sides: they pad a table cell.
             (let ((after-fence (point)))
               (hel-skip-blanks (- dir))
               (when (memq (if (< dir 0) (following-char) (preceding-char))
@@ -1193,25 +1179,25 @@ point over the body of one word."
         (unless (= start (point))
           (hel-range start (point)))))))
 
-(cl-defmethod hel-thing-nearest ((_thing (eql 'word))
+(cl-defmethod hel-thing-nearest ((_name (eql 'word))
                                  (_producer hel-word-motion-producer) pos)
   "On a fence at the edge of a word, return that word."
   (or (hel--word-behind-fence 'word pos)
       (cl-call-next-method)))
 
-(cl-defmethod hel-thing-nearest ((_thing (eql 'WORD))
+(cl-defmethod hel-thing-nearest ((_name (eql 'WORD))
                                  (_producer hel-word-motion-producer) pos)
   "On a fence at the edge of a WORD, return that WORD."
   (or (hel--word-behind-fence 'WORD pos)
       (cl-call-next-method)))
 
-(cl-defmethod hel-thing-after-gap ( _thing (_producer hel-word-motion-producer)
+(cl-defmethod hel-thing-after-gap ( _name (_producer hel-word-motion-producer)
                                     pos dir)
   "The gap between words is the blanks."
   (hel-after-blanks pos dir))
 
 (cl-defmethod hel-thing-gap-end-allowed-p
-  (_thing (_producer hel-word-motion-producer) pos dir)
+  (_name (_producer hel-word-motion-producer) pos dir)
   "A gap may not end at a line end or at a separator either.
 A separator is a character such as `|' in an Org table, see `hel-word-rules'."
   (and (cl-call-next-method)
@@ -1221,7 +1207,7 @@ A separator is a character such as `|' in an Org table, see `hel-word-rules'."
        (not (memq (if (< dir 0) (char-before pos) (char-after pos))
                   (hel-word-rules-separators hel-word-rules)))))
 
-(cl-defmethod hel-thing-apply-rules ((_thing (eql 'WORD)) bounds)
+(cl-defmethod hel-thing-apply-rules ((_name (eql 'WORD)) bounds)
   "Leave out the punctuation around the WORD, see `hel--WORD-trim'."
   (->> (hel--WORD-trim bounds
                        (append (hel-word-rules-brackets hel-word-rules)
@@ -1261,15 +1247,16 @@ must belong to the run."
                  body)))
       (list begin body-begin body-end end))))
 
-(defun hel--word-behind-fence (word-thing pos)
-  "Return the WORD-THING (`word' or `WORD') behind the fence at POS, or nil.
+(defun hel--word-behind-fence (name pos)
+  "Return a `word' or `WORD' named NAME behind the fence at POS, or nil.
 The fence is a bracket at the edge of a run of non-blank characters, see
 `hel-word-motion-producer'."
   (when (hel--word-bracket-p (char-after pos))
-    (-let [(_ body-begin body-end _) (hel--word-body-bounds pos)]
-      (unless (hel-char-in-range-p pos (cons body-begin body-end))
-        (hel-thing-instance-create (->> (cons body-begin body-end)
-                                        (hel-thing-apply-rules word-thing)))))))
+    (-let* (((_ begin end _) (hel--word-body-bounds pos)))
+      (unless (hel-char-in-range-p pos (cons begin end))
+        (->> (cons begin end)
+             (hel-thing-apply-rules name)
+             (hel-thing-create name))))))
 
 (defun hel--word-skip-fence (dir)
   "Move point in DIR over the fence between words.
@@ -1420,43 +1407,44 @@ The variable `forward-sentence-function' defines what a sentence is."
   (save-restriction
     ;; Inside a string or a comment the motion is constrained by them,
     ;; because a sentence never goes out of them.
-    (when-let* ((ppss (syntax-ppss))
-                (begin (nth 8 ppss))
-                (bounds (if (nth 3 ppss) ; inside string
-                            (when-let* ((end (ignore-errors
-                                               (scan-sexps begin 1))))
+    (when-let* ((state (syntax-ppss))
+                (begin (nth 8 state))
+                (limits (if (nth 3 state) ; inside string
+                            (when-let* ((end (ignore-errors (scan-sexps begin 1))))
                               (cons (1+ begin) (1- end)))
-                          ;; else
+                          ;; else check if we inside comment
                           (-when-let ((begin . end)
-                                      (hel-bounds-of-comment-at (point)))
+                                      (hel-bounds-of-thing-at 'comment begin))
                             ;; Start after the comment starter, such as `;;'.
                             (save-excursion
                               (goto-char begin)
                               (comment-normalize-vars t)
                               (comment-search-forward end t)
                               (cons (point) end))))))
-      (narrow-to-region (car bounds) (cdr bounds)))
+      (narrow-to-region (car limits) (cdr limits)))
     (hel-motion-loop (dir count)
       (ignore-errors (forward-sentence dir)))))
 
-(cl-defmethod hel-thing-after-gap ((_thing (eql 'sentence)) _producer pos dir)
+(cl-defmethod hel-thing-after-gap ((_name (eql 'sentence)) _producer pos dir)
   "The gap between sentences is the blanks."
   (hel-after-blanks pos dir))
 
 (cl-defmethod hel-thing-gap-end-allowed-p
-  ((_thing (eql 'sentence)) _producer pos dir)
+  ((_name (eql 'sentence)) _producer pos dir)
   "A gap may not end at a line end either."
   (and (cl-call-next-method)
        (not (save-excursion
               (goto-char pos)
               (hel-line-boundary-p dir)))))
 
-(cl-defmethod hel-thing-parent ((_thing (eql 'sentence)) _producer sentence)
-  "Return the start of the paragraph that SENTENCE belongs to."
-  (save-excursion
-    (goto-char (cdr (hel-char-range (hel-thing-instance-begin sentence))))
-    (hel-paragraph-motion -1)
-    (point)))
+(cl-defmethod hel-thing-parent :around ((thing hel-thing) _producer)
+  "A sentence's parent is the start of its paragraph."
+  (if (eq (hel-thing-name thing) 'sentence)
+      (save-excursion
+        (goto-char (cdr (hel-char-range (hel-thing-begin thing))))
+        (hel-paragraph-motion -1)
+        (point))
+    (cl-call-next-method)))
 
 ;;;; Paragraph
 
@@ -1489,16 +1477,6 @@ motion stops at the start of the first line of a paragraph."
 (put 'comment 'hel-thing-selection-direction -1)
 (put 'comment 'hel-thing-sources (list #'hel-treesit-comment-source
                                        #'hel-syntax-comment-source))
-
-(defun hel-bounds-of-comment-at (pos)
-  "Return the bounds of the comment at POS, or nil.
-POS can be inside the comment or on its edge, and also on the blanks
-around it or on the line end after it. The bounds are what `mic' selects:
-the whole lines of the comment with the line end of the last one, or only
-the comment when it follows code."
-  (when-let* ((producer (hel-thing-producer 'comment pos))
-              (range (hel--comment-run-at producer pos)))
-    (hel-thing-apply-rules 'comment range)))
 
 (cl-defstruct (hel-comment-producer (:constructor nil)
                                     (:copier nil))
@@ -1562,18 +1540,18 @@ finds the pieces."
               (hel--after-comment-lines producer (cdr piece) 1))
       piece)))
 
-(cl-defmethod hel-thing-at ((_thing (eql 'comment))
+(cl-defmethod hel-thing-at ((_name (eql 'comment))
                             (producer hel-comment-producer) pos)
   (when-let* ((bounds (-some->> (hel--comment-run-at producer pos)
                         (hel-thing-apply-rules 'comment)))
               ((hel-char-in-range-p pos bounds)))
-    (hel-thing-instance-create bounds)))
+    (hel-thing-create 'comment bounds)))
 
-(cl-defmethod hel-thing-sibling ((_thing (eql 'comment)) _producer _instance _dir)
-  "Return nil: a comment has no siblings."
-  nil)
+(cl-defmethod hel-thing-sibling :around ((thing hel-thing) _producer _dir)
+  (unless (eq (hel-thing-name thing) 'comment)
+    (cl-call-next-method)))
 
-(cl-defmethod hel-thing-next ((_thing (eql 'comment))
+(cl-defmethod hel-thing-next ((_name (eql 'comment))
                               (producer hel-comment-producer) pos dir)
   (let (result)
     (while-let (((not result))
@@ -1589,7 +1567,7 @@ finds the pieces."
           (setq result comment)
         (setq pos far-edge)))
     (when result
-      (hel-thing-instance-create result))))
+      (hel-thing-create 'comment result))))
 
 (cl-defmethod hel--comment-piece-under ((_producer hel-treesit-comment-producer)
                                         pos)
@@ -1666,7 +1644,7 @@ of the buffer."
                return piece
                do (goto-char start)))))
 
-(cl-defmethod hel-thing-after-gap ((_thing (eql 'comment)) _producer pos dir)
+(cl-defmethod hel-thing-after-gap ((_name (eql 'comment)) _producer pos dir)
   "For a full-line comment, treat blank lines as the gap.
 For an inline comment, limit the gap to horizontal whitespace on
 the same line, keeping the comment attached to its code line."
@@ -1674,7 +1652,7 @@ the same line, keeping the comment attached to its code line."
       (hel-after-whitespace pos dir)
     (hel-after-blanks pos dir)))
 
-(cl-defmethod hel-thing-gap-end-allowed-p ((_thing (eql 'comment)) _producer pos dir)
+(cl-defmethod hel-thing-gap-end-allowed-p ((_name (eql 'comment)) _producer pos dir)
   "Backward, a gap that ends inside a line may end anywhere.
 Such a gap lies between code and an inline comment after it, as in
 `{ // comment', and `mac' takes it even after an opening bracket. The
@@ -1721,11 +1699,11 @@ the pieces."
   "Return the producer of the strings that are defined by the syntax table."
   'hel-syntax-string)
 
-(cl-defmethod hel-thing-at ((_thing (eql 'string))
+(cl-defmethod hel-thing-at ((_name (eql 'string))
                             (_producer (eql 'hel-syntax-string))
                             pos)
-  (-some-> (hel--bounds-of-syntax-string-at pos)
-    (hel-thing-instance-create)))
+  (when-let* ((bounds (hel--bounds-of-syntax-string-at pos)))
+    (hel-thing-create 'string bounds)))
 
 (defun hel--bounds-of-syntax-string-at (pos &optional state)
   "Return the syntax string bounds at POS, or nil if no string holds it.
@@ -1748,24 +1726,23 @@ When STATE is nil, parse at POS. Leave point where it was."
   "Return the four delimiter positions of the string at POS, or nil.
 The result is (OPEN-BEGIN OPEN-END CLOSE-BEGIN CLOSE-END)."
   (when-let* ((producer (hel-thing-producer 'string pos))
-              (instance (hel-thing-at 'string producer pos)))
-    (hel--string-delimiters-bounds producer instance)))
+              (thing (hel-thing-at 'string producer pos)))
+    (hel--string-delimiters-bounds producer thing)))
 
-(cl-defgeneric hel--string-delimiters-bounds (producer instance)
+(cl-defgeneric hel--string-delimiters-bounds (producer thing)
   "Return the four delimiter positions of the string, or nil.
 The result is (OPEN-BEGIN OPEN-END CLOSE-BEGIN CLOSE-END).
-PRODUCER finds string. INSTANCE is a `hel-thing-instance' of
-`string' thing.")
+THING is a `string' that PRODUCER found.")
 
 (cl-defmethod hel--string-delimiters-bounds ((_producer (eql 'hel-treesit-query))
-                                             instance)
-  (-let* (((begin . end) (hel-thing-instance-bounds instance))
-          (node (-first-item (hel-treesit--thing-nodes 'string instance)))
+                                             thing)
+  (-let* (((begin . end) (hel-thing-bounds thing))
+          (node (-first-item (hel-treesit--thing-nodes thing)))
           ((first . last) (when-let* ((count (treesit-node-child-count node))
                                       ((< 1 count)))
                             (cons (treesit-node-child node 0)
                                   (treesit-node-child node (1- count)))))
-          (body (alist-get '_string_body (hel-thing-instance-data instance)))
+          (body (alist-get '_string_body (hel-thing-data thing)))
           (open-end (cond (body
                            (treesit-node-start body))
                           ((and first (= begin (treesit-node-start first)))
@@ -1782,9 +1759,9 @@ PRODUCER finds string. INSTANCE is a `hel-thing-instance' of
       (list begin open-end close-begin end))))
 
 (cl-defmethod hel--string-delimiters-bounds ((_producer (eql 'hel-syntax-string))
-                                             instance)
+                                             thing)
   "Use one char at each end of the string as a delimiter."
-  (-let* (((begin . end) (hel-thing-instance-bounds instance))
+  (-let* (((begin . end) (hel-thing-bounds thing))
           (open-end (1+ begin))
           (close-begin (1- end)))
     (when (<= open-end close-begin)
@@ -1806,13 +1783,13 @@ Return the part of COUNT that is left to move, with the sign of COUNT."
         (beginning-of-defun)
       (end-of-defun))))
 
-(cl-defmethod hel-thing-parent ((_thing (eql 'function))
-                                (_producer hel-motion-producer) instance)
-  "Return the start of the bracket pair around INSTANCE.
-A function that a motion finds has no parent node. So `2 maf' selects only
-functions inside the same bracket pair, as it does for sexps."
-  (->> (save-excursion (syntax-ppss (hel-thing-instance-begin instance)))
-       (nth 1)))
+(cl-defmethod hel-thing-parent (thing (_producer hel-motion-producer))
+  "For a function, return the start of the surrounding bracket pair.
+A function that a motion finds has no parent node. So `2 maf' selects
+only functions inside the same bracket pair, as it does for sexps."
+  (if (eq (hel-thing-name thing) 'function)
+      (nth 1 (save-excursion (syntax-ppss (hel-thing-begin thing))))
+    (cl-call-next-method)))
 
 ;;;; Class
 
@@ -1839,34 +1816,33 @@ argument is the start of its parentheses.")
 
 (defun hel-syntax-argument-source (_pos)
   "Return the producer of the arguments that the syntax table finds, or nil.
-In Lisp, whitespace and not a comma separates the elements of a list, so
-in a buffer derived from `lisp-data-mode' this source returns nil."
+In Lisp, whitespace and not a comma separates the elements of a list,
+so in a buffer derived from `lisp-data-mode' this source returns nil."
   (unless (derived-mode-p 'lisp-data-mode)
     (hel-syntax-argument-producer--create)))
 
-(cl-defmethod hel-thing-at (thing (_producer hel-syntax-argument-producer) pos)
+(cl-defmethod hel-thing-at (name (_producer hel-syntax-argument-producer) pos)
   "Look in each pair of parentheses around POS, the innermost first.
 The arguments of inner parentheses lie inside an argument of the outer
 ones, so the first argument found is the innermost."
   (->> (hel--parens-around pos)
        (-any (lambda (open)
-               (->> (hel--paren-arguments thing open)
-                    (-find (lambda (instance)
-                             (let ((bounds (hel-thing-instance-bounds instance)))
+               (->> (hel--paren-arguments name open)
+                    (-find (lambda (thing)
+                             (let ((bounds (hel-thing-bounds thing)))
                                (hel-char-in-range-p pos bounds)))))))))
 
-(cl-defmethod hel-thing-next (thing (_producer hel-syntax-argument-producer)
+(cl-defmethod hel-thing-next (name (_producer hel-syntax-argument-producer)
                                     pos dir)
-  (hel--find-nearest (-partial #'hel--syntax-arguments-in thing)
+  (hel--find-nearest (-partial #'hel--syntax-arguments-in name)
                      (if (< dir 0) pos (min (1+ pos) (point-max)))
-                     dir :key #'hel-thing-instance-bounds))
+                     dir :key #'hel-thing-bounds))
 
-(cl-defmethod hel-thing-parent ( _thing (_producer hel-syntax-argument-producer)
-                                 instance)
-  "Return the start of the parentheses around INSTANCE."
-  (hel-thing-instance-data instance))
+(cl-defmethod hel-thing-parent (thing (_producer hel-syntax-argument-producer))
+  "Return the start of the parentheses around THING."
+  (hel-thing-data thing))
 
-(cl-defmethod hel-thing-after-gap ( _thing (_producer hel-syntax-argument-producer)
+(cl-defmethod hel-thing-after-gap ( _name (_producer hel-syntax-argument-producer)
                                     pos dir)
   "Return the end of the whitespace and the commas from POS in DIR."
   (cl-flet ((after-comma (pos dir)
@@ -1883,14 +1859,14 @@ ones, so the first argument found is the innermost."
                       (after-comma dir))))
       end)))
 
-(defun hel--syntax-arguments-in (thing begin end)
-  "Return the THINGs in every pair of parentheses that overlaps BEGIN..END.
+(defun hel--syntax-arguments-in (name begin end)
+  "Find things of NAME within parentheses overlapping BEGIN..END.
 These are the parentheses around BEGIN and the ones that open between
-BEGIN and END. Every THING whose start or end lies in BEGIN..END is
+BEGIN and END. Every thing whose start or end lies in BEGIN..END is
 among the result."
   (->> (append (hel--parens-around begin)
                (hel--parens-in begin end))
-       (-mapcat (-partial #'hel--paren-arguments thing))))
+       (-mapcat (-partial #'hel--paren-arguments name))))
 
 (defun hel--parens-around (pos)
   "Return the starts of the parentheses around the character at POS.
@@ -1913,17 +1889,17 @@ A parenthesis in a string or in a comment does not count."
             (push open opens))))
       (nreverse opens))))
 
-(defun hel--paren-arguments (thing open)
-  "Return the THINGs between the parentheses that open at OPEN.
-A THING is the text between two commas at the level of the parentheses, or
+(defun hel--paren-arguments (name open)
+  "Return things of NAME between the parentheses that open at OPEN.
+A thing is the text between two commas at the level of the parentheses, or
 between a comma and a parenthesis, without the whitespace and the comments at
-its edges. An empty piece, such as the one after a trailing comma, is no THING.
-Each instance keeps OPEN as its data. The time is linear in the size of
+its edges. An empty piece, such as the one after a trailing comma, is omitted.
+Each thing keeps OPEN as its data. The time is linear in the size of
 the parentheses."
   (save-excursion
     (when-let* ((close (ignore-errors (1- (scan-lists open 1 0)))))
       (let ((begin (1+ open))
-            instances)
+            things)
         (cl-flet ((add (begin end)
                     (save-excursion
                       (when-let* ((text-begin (progn
@@ -1936,9 +1912,9 @@ the parentheses."
                                               (point)))
                                   ((< text-begin text-end))
                                   (bounds (->> (cons text-begin text-end)
-                                               (hel-thing-apply-rules thing))))
-                        (push (hel-thing-instance-create bounds :data open)
-                              instances)))))
+                                               (hel-thing-apply-rules name))))
+                        (push (hel-thing-create name bounds :data open)
+                              things)))))
           (goto-char begin)
           (while (search-forward "," close t)
             (let* ((comma (1- (point)))
@@ -1948,7 +1924,7 @@ the parentheses."
                 (add begin comma)
                 (setq begin (point)))))
           (add begin close))
-        (nreverse instances)))))
+        (nreverse things)))))
 
 ;;;; Entry
 ;;

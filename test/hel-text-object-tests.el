@@ -28,8 +28,7 @@
 (ert-deftest hel-bounds-of-thing-at-requires-the-comment-to-hold-the-char ()
   (hel-test-with #'emacs-lisp-mode "x ;; a|\n"
     (should (equal (hel-bounds-of-thing-at 'comment (1- (point))) '(3 . 7)))
-    (should-not (hel-bounds-of-thing-at 'comment (point)))
-    (should (equal (hel-bounds-of-comment-at (point)) '(3 . 7)))))
+    (should-not (hel-bounds-of-thing-at 'comment (point)))))
 
 (ert-deftest hel-string-bounds-fall-back-to-buffer-syntax ()
   (hel-test-with #'emacs-lisp-mode "x \"fo|o\" y"
@@ -797,7 +796,7 @@ the whole buffer, from every position and in both directions."
                                append (cl-loop for dir in '(1 -1)
                                                collect (-some->
                                                            (hel-thing-next 'argument producer pos dir)
-                                                         (hel-thing-instance-bounds))))))
+                                                         (hel-thing-bounds))))))
            (whole (let ((hel--search-range-size (buffer-size)))
                     (funcall results)))
            (small (let ((hel--search-range-size 16))
@@ -816,11 +815,10 @@ arguments, with the same around ranges."
           (syntax (hel-syntax-argument-producer--create)))
       (cl-flet ((ranges (producer)
                   (cl-loop for pos from (point-min) below (point-max)
-                           for instance = (hel-thing-nearest 'argument producer pos)
-                           collect (and instance
-                                        (list (hel-thing-instance-bounds instance)
-                                              (hel-thing-around 'argument producer
-                                                                instance instance))))))
+                           for thing = (hel-thing-nearest 'argument producer pos)
+                           collect (and thing
+                                        (list (hel-thing-bounds thing)
+                                              (hel-thing-around thing thing producer))))))
         (let ((expected (ranges query)))
           (should (cl-some #'identity expected))
           (should (equal (ranges syntax) expected)))))))
@@ -1267,6 +1265,11 @@ are fences, and a comma after the WORD is not a part of it."
     (hel-mark-sentence 1)
     (should (equal (hel-test-selection) "Qux."))))
 
+(ert-deftest hel-sentence-backward-from-inline-comment-end ()
+  (hel-test-with #'emacs-lisp-mode "(foo) ;; Bar baz.|\n"
+    (hel-sentence-motion -1)
+    (should (looking-at-p "Bar"))))
+
 (ert-deftest hel-paragraph-object ()
   "A paragraph covers whole lines."
   (hel-test-with #'text-mode (hel-test-mark hel-to--prose-paragraphs "two")
@@ -1335,11 +1338,9 @@ from each position in both directions, and the sibling of each function
 and argument in both directions."
   (let* ((producer 'hel-treesit-query)
          (known (->> '(function argument)
-                     (-mapcat
-                      (lambda (thing)
-                        (-map (lambda (instance) (list thing instance))
-                              (hel-treesit--capture-things
-                               thing (point-min) (point-max))))))))
+                     (-mapcat (lambda (name)
+                                (hel-treesit--capture-things
+                                 name (point-min) (point-max)))))))
     (append
      (cl-loop for pos from (point-min) to (point-max)
               append (cl-loop for dir in '(1 -1)
@@ -1350,10 +1351,10 @@ and argument in both directions."
                                                       (hel-treesit-comment-producer--create)
                                                       pos dir)
                                               (car)))))
-     (cl-loop for (thing instance) in known
+     (cl-loop for thing in known
               append (cl-loop for dir in '(1 -1)
-                              collect (-some-> (hel-thing-sibling thing producer instance dir)
-                                        (hel-thing-instance-begin)))))))
+                              collect (-some-> (hel-thing-sibling thing producer dir)
+                                        (hel-thing-begin)))))))
 
 (ert-deftest hel-treesit-search-in-growing-ranges ()
   "A search in small ranges finds the same objects as one whole-buffer
@@ -1404,11 +1405,11 @@ scan, from every position and in both directions."
 
 ;;;; The things of a match
 
-(defun hel-to--capture-types (thing)
+(defun hel-to--capture-types (name)
   "Return the node types of each THING in the buffer, one list per thing."
-  (->> (hel-treesit--capture-things thing (point-min) (point-max))
-       (-map (lambda (instance)
-               (->> (hel-treesit--thing-nodes thing instance)
+  (->> (hel-treesit--capture-things name (point-min) (point-max))
+       (-map (lambda (thing)
+               (->> (hel-treesit--thing-nodes thing)
                     (-map #'treesit-node-type))))))
 
 (ert-deftest hel-treesit-node-hash-test ()
@@ -1472,10 +1473,9 @@ parent of siblings, and the parent of the outer node when the nodes nest."
       (let ((producer 'hel-treesit-query))
         (should (equal (->> (hel-treesit--capture-things 'function
                                                          (point-min) (point-max))
-                            (-map (lambda (instance)
+                            (-map (lambda (thing)
                                     (treesit-node-type
-                                     (hel-thing-parent 'function producer
-                                                       instance)))))
+                                     (hel-thing-parent thing producer)))))
                        '("module" "block")))))))
 
 (ert-deftest hel-treesit-unbalanced-query-file ()
@@ -1500,13 +1500,13 @@ TEXT is parsed as LANGUAGE, with the queries of the repository."
       (-some->> (hel-treesit--capture-things (intern object)
                                              (point-min) (point-max))
         (-filter (lambda (o)
-                   (<= (hel-thing-instance-begin o) pos (hel-thing-instance-end o))))
+                   (<= (hel-thing-begin o) pos (hel-thing-end o))))
         (-min-by (-on #'> (-compose #'hel-range-length
-                                    #'hel-thing-instance-bounds)))
+                                    #'hel-thing-bounds)))
         (funcall (lambda (o)
                    (string-trim
-                    (buffer-substring-no-properties (hel-thing-instance-begin o)
-                                                    (hel-thing-instance-end o)))))))))
+                    (buffer-substring-no-properties (hel-thing-begin o)
+                                                    (hel-thing-end o)))))))))
 
 (defmacro hel-to--objects-should (language &rest cases)
   "Check CASES of (TEXT NEEDLE OBJECT EXPECTED) in LANGUAGE.
@@ -1656,15 +1656,15 @@ It is the result of the first source of OBJECT that applies at point."
 
 (defun hel-to--key (object)
   "Return the essential parts of OBJECT, which define its equality."
-  (list (hel-thing-instance-begin object)
-        (hel-thing-instance-end object)))
+  (list (hel-thing-begin object)
+        (hel-thing-end object)))
 
 (defun hel-to--text (object)
   "Return the text of the range of OBJECT."
-  (buffer-substring-no-properties (hel-thing-instance-begin object)
-                                  (hel-thing-instance-end object)))
+  (buffer-substring-no-properties (hel-thing-begin object)
+                                  (hel-thing-end object)))
 
-(defun hel-to--known-objects (thing producer)
+(defun hel-to--known-objects (name producer)
   "Return every THING that PRODUCER reports somewhere in the buffer.
 The list holds the results of `hel-thing-next' from every position in
 both directions and the results of `hel-thing-candidates' on every character.
@@ -1672,10 +1672,10 @@ Each object appears once."
   (let (objects)
     (dolist (pos (number-sequence (point-min) (point-max)))
       (dolist (dir '(1 -1))
-        (when-let* ((object (hel-thing-next thing producer pos dir)))
+        (when-let* ((object (hel-thing-next name producer pos dir)))
           (push object objects)))
       (when (< pos (point-max))
-        (setq objects (append (hel-thing-candidates thing producer pos)
+        (setq objects (append (hel-thing-candidates name producer pos)
                               objects))))
     (cl-remove-duplicates objects :key #'hel-to--key :test #'equal)))
 
@@ -1692,34 +1692,35 @@ end, at the same place, the larger one wins."
   (let ((forward (< 0 dir)))
     (car (sort (-filter (lambda (object)
                           (if forward
-                              (< pos (hel-thing-instance-begin object))
-                            (<= (hel-thing-instance-end object) pos)))
+                              (< pos (hel-thing-begin object))
+                            (<= (hel-thing-end object) pos)))
                         objects)
                (lambda (a b)
                  (let ((edge-a (if forward
-                                   (hel-thing-instance-begin a)
-                                 (- (hel-thing-instance-end a))))
+                                   (hel-thing-begin a)
+                                 (- (hel-thing-end a))))
                        (edge-b (if forward
-                                   (hel-thing-instance-begin b)
-                                 (- (hel-thing-instance-end b))))
-                       (size-a (hel-range-length (hel-thing-instance-bounds a)))
-                       (size-b (hel-range-length (hel-thing-instance-bounds b))))
+                                   (hel-thing-begin b)
+                                 (- (hel-thing-end b))))
+                       (size-a (hel-range-length (hel-thing-bounds a)))
+                       (size-b (hel-range-length (hel-thing-bounds b))))
                    (or (< edge-a edge-b)
                        (and (= edge-a edge-b)
                             (> size-a size-b)))))))))
 
-(defun hel-to--check-laws (thing)
+(defun hel-to--check-laws (name)
   "Check the laws of the protocol for THING at point in the buffer.
 Return the objects that the check used."
-  (let* ((producer (hel-to--producer thing))
-         (objects (hel-to--known-objects thing producer))
+  (let* ((producer (hel-to--producer name))
+         (objects (hel-to--known-objects name producer))
          (positions (number-sequence (point-min) (point-max)))
          (siblings 0))
     ;; The buffer must hold objects, or the laws prove nothing.
     (should objects)
-    ;; An object has a non-empty range.
+    ;; An object has the requested name and a non-empty range.
     (dolist (object objects)
-      (should (< (hel-thing-instance-begin object) (hel-thing-instance-end object))))
+      (should (eq name (hel-thing-name object)))
+      (should (< (hel-thing-begin object) (hel-thing-end object))))
     ;; Forward, `hel-thing-next' returns an object that starts after POS.
     ;; Backward, it returns an object that ends at or before POS. Of the
     ;; candidates, it returns the nearest one.
@@ -1728,13 +1729,13 @@ Return the objects that the check used."
     ;; law does not, so the test reads "after" as strictly after.
     (dolist (pos positions)
       (dolist (dir '(1 -1))
-        (let ((next (hel-thing-next thing producer pos dir)))
+        (let ((next (hel-thing-next name producer pos dir)))
           (when next
             (should (equal (list pos dir t)
                            (list pos dir
                                  (if (< 0 dir)
-                                     (< pos (hel-thing-instance-begin next))
-                                   (<= (hel-thing-instance-end next) pos))))))
+                                     (< pos (hel-thing-begin next))
+                                   (<= (hel-thing-end next) pos))))))
           (should (equal (list pos dir (-some-> next (hel-to--key)))
                          (list pos dir (-some-> (hel-to--nearest objects pos dir)
                                          hel-to--key)))))))
@@ -1744,19 +1745,19 @@ Return the objects that the check used."
       (cl-flet ((innermost (pred)
                   (when-let* ((matching (-filter pred objects))
                               (size (->> matching
-                                         (-map #'hel-thing-instance-bounds)
+                                         (-map #'hel-thing-bounds)
                                          (-map #'hel-range-length)
                                          (-min))))
                     (->> matching
                          (-filter (lambda (object)
                                     (= size (hel-range-length
-                                             (hel-thing-instance-bounds object)))))
+                                             (hel-thing-bounds object)))))
                          (-map #'hel-to--key)))))
         (let ((expected
                (innermost (lambda (object)
-                            (and (<= (hel-thing-instance-begin object) pos)
-                                 (< pos (hel-thing-instance-end object))))))
-              (at (-some-> (hel-thing-at thing producer pos) hel-to--key)))
+                            (and (<= (hel-thing-begin object) pos)
+                                 (< pos (hel-thing-end object))))))
+              (at (-some-> (hel-thing-at name producer pos) hel-to--key)))
           (should (equal (list pos (if expected
                                        (and (member at expected) t)
                                      (null at)))
@@ -1764,30 +1765,30 @@ Return the objects that the check used."
     ;; At the start of an object, `hel-thing-nearest' returns an object
     ;; that starts there too: the gap before it does not reach past it.
     (dolist (object objects)
-      (let ((begin (hel-thing-instance-begin object)))
+      (let ((begin (hel-thing-begin object)))
         (should (equal (list begin begin)
-                       (list begin (-some-> (hel-thing-nearest thing producer begin)
-                                     (hel-thing-instance-begin)))))))
+                       (list begin (-some-> (hel-thing-nearest name producer begin)
+                                     (hel-thing-begin)))))))
     ;; Siblings are inverse in the two directions.
     (dolist (object objects)
-      (when-let* ((sibling (hel-thing-sibling thing producer object 1)))
+      (when-let* ((sibling (hel-thing-sibling object producer 1)))
         (cl-incf siblings)
         (should (equal (list (hel-to--key object)
-                             (-some-> (hel-thing-sibling thing producer sibling -1)
+                             (-some-> (hel-thing-sibling sibling producer -1)
                                hel-to--key))
                        (list (hel-to--key object) (hel-to--key object))))))
     ;; A comment has no siblings: a count selects one comment.
-    (unless (eq thing 'comment)
+    (unless (eq name 'comment)
       (should (< 0 siblings)))
     ;; `hel-thing-after-gap' moves in DIR or stays, and from its own result
     ;; it returns that result again.
     (dolist (pos positions)
       (dolist (dir '(1 -1))
-        (let ((end (hel-thing-after-gap thing producer pos dir)))
+        (let ((end (hel-thing-after-gap name producer pos dir)))
           (should (equal (list pos dir t)
                          (list pos dir (if (< 0 dir) (<= pos end) (<= end pos)))))
           (should (equal (list pos dir end)
-                         (list pos dir (hel-thing-after-gap thing producer end dir)))))))
+                         (list pos dir (hel-thing-after-gap name producer end dir)))))))
     objects))
 
 ;;; Moving to the edge of an object: functions
@@ -2190,16 +2191,16 @@ Return the objects that the check used."
 (ert-deftest hel-to-laws-sentence-motion ()
   (hel-test-with #'text-mode (hel-test-mark hel-to--sentences "One")
     (setq-local sentence-end-double-space nil)
-    (let* ((thing 'sentence)
-           (producer (hel-to--producer thing))
-           (objects (hel-to--check-laws thing))
+    (let* ((name 'sentence)
+           (producer (hel-to--producer name))
+           (objects (hel-to--check-laws name))
            (three (hel-to--object-with-text objects "Three four."))
            (five (hel-to--object-with-text objects "Five six.")))
       (should three)
       (should five)
-      (should (equal (-some-> (hel-thing-sibling thing producer three 1) hel-to--key)
+      (should (equal (-some-> (hel-thing-sibling three producer 1) hel-to--key)
                      (hel-to--key five)))
-      (should-not (hel-thing-sibling thing producer five 1)))))
+      (should-not (hel-thing-sibling five producer 1)))))
 
 ;; Section "The ranges of an object": the gap of a sentence is the blanks
 ;; on its line, and a gap may not end at a line end. Section "The finding
@@ -2210,38 +2211,38 @@ Return the objects that the check used."
 (ert-deftest hel-to-after-gap-sentence ()
   (hel-test-with #'text-mode (hel-test-mark hel-to--sentences "One")
     (setq-local sentence-end-double-space nil)
-    (let ((thing 'sentence)
+    (let ((name 'sentence)
           (producer (hel-to--producer 'sentence))
           (end-of-one (progn (search-forward "two.") (point)))
           (three (progn (hel-test-goto "Three") (point)))
           (end-of-three (progn (search-forward "four.") (point))))
-      (should (equal (hel-thing-after-gap thing producer end-of-one 1) three))
-      (should (equal (hel-thing-after-gap thing producer three -1) end-of-one))
+      (should (equal (hel-thing-after-gap name producer end-of-one 1) three))
+      (should (equal (hel-thing-after-gap name producer three -1) end-of-one))
       (should-not (hel-thing-gap-end-allowed-p
-                   thing producer
-                   (hel-thing-after-gap thing producer end-of-three 1) 1))
-      (should (hel-thing-gap-end-allowed-p thing producer three -1)))))
+                   name producer
+                   (hel-thing-after-gap name producer end-of-three 1) 1))
+      (should (hel-thing-gap-end-allowed-p name producer three -1)))))
 
 ;; Section "The finding operations have two levels" and "Tests": the laws of the protocol on the
 ;; Python query, for functions.
 (ert-deftest hel-to-laws-treesit-function ()
   (hel-test-with #'python-ts-mode (hel-test-mark hel-to--python-laws "return g")
     (skip-unless (hel-treesit-text-objects-p (point)))
-    (let* ((thing 'function)
-           (producer (hel-to--producer thing))
-           (objects (hel-to--check-laws thing))
+    (let* ((name 'function)
+           (producer (hel-to--producer name))
+           (objects (hel-to--check-laws name))
            (f (hel-to--object-with-text
                objects "def f(self, a, b):\n        return g(a, b)"))
            (h (hel-to--object-with-text objects "def h(self):\n        pass"))
            (top (hel-to--object-with-text objects "def top(x):\n    return x")))
       (should (and f h top))
-      (should (equal (-some-> (hel-thing-sibling thing producer f 1) hel-to--key)
+      (should (equal (-some-> (hel-thing-sibling f producer 1) hel-to--key)
                      (hel-to--key h)))
       ;; The class holds no more methods, so h has no forward sibling.
-      (should-not (hel-thing-sibling thing producer h 1))
+      (should-not (hel-thing-sibling h producer 1))
       ;; The decorated function is the next sibling of top, with its
       ;; decorator (section "The object").
-      (should (equal (-some-> (hel-thing-sibling thing producer top 1) hel-to--text string-trim)
+      (should (equal (-some-> (hel-thing-sibling top producer 1) hel-to--text string-trim)
                      "@dec\ndef last(y, z):\n    def inner():\n        pass")))))
 
 ;; Section "The finding operations have two levels" and "Tests": the laws of the protocol on the
@@ -2257,15 +2258,15 @@ Return the objects that the check used."
 (ert-deftest hel-to-treesit-sibling-skips-nested ()
   (hel-test-with #'python-ts-mode (hel-test-mark "def a():\n    pass\n\nclass K:\n    def m(self):\n        pass\n\ndef b():\n    pass\n" "pass")
     (skip-unless (hel-treesit-text-objects-p (point)))
-    (let* ((thing 'function)
-           (producer (hel-to--producer thing))
-           (objects (hel-to--known-objects thing producer))
+    (let* ((name 'function)
+           (producer (hel-to--producer name))
+           (objects (hel-to--known-objects name producer))
            (a (hel-to--object-with-text objects "def a():\n    pass")))
       (should a)
-      (should (equal (-some-> (hel-thing-next thing producer (hel-thing-instance-end a) 1)
+      (should (equal (-some-> (hel-thing-next name producer (hel-thing-end a) 1)
                        hel-to--text string-trim)
                      "def m(self):\n        pass"))
-      (should (equal (-some-> (hel-thing-sibling thing producer a 1) hel-to--text string-trim)
+      (should (equal (-some-> (hel-thing-sibling a producer 1) hel-to--text string-trim)
                      "def b():\n    pass")))))
 
 ;; Section "The finding operations have two levels" and "Tests": the laws of the protocol on the
@@ -2300,10 +2301,10 @@ Return the objects that the check used."
     (let ((producer (hel-test-list-comment-producer-create
                      :ranges '((1 . 4) (5 . 8) (10 . 13)))))
       (should (equal (hel--comment-run-at producer 2) '(1 . 8)))
-      (should (equal (hel-thing-instance-bounds
+      (should (equal (hel-thing-bounds
                       (hel-thing-next 'comment producer 1 1))
                      '(10 . 14)))
-      (should (equal (hel-thing-instance-bounds
+      (should (equal (hel-thing-bounds
                       (hel-thing-next 'comment producer 12 -1))
                      '(1 . 9))))))
 
@@ -2337,8 +2338,8 @@ the comment from that start."
            (objects (hel-to--check-laws thing)))
       (should (equal (-map #'hel-to--text
                            (-sort (lambda (a b)
-                                    (< (hel-thing-instance-begin a)
-                                       (hel-thing-instance-begin b)))
+                                    (< (hel-thing-begin a)
+                                       (hel-thing-begin b)))
                                   objects))
                      '(";; a\n;; b\n" "; c" ";; d\n")))
       ;; Away from the start of a line, the gap stays on its line, so it
