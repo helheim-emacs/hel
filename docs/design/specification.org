@@ -824,9 +824,9 @@ character on =(= or on an opening quote, the first =M-o= selects the whole
 form or string. The Lisp producer scans both positions for the same
 reason.
 
-Each =M-o= asks for the regions around the selection where the chain of
-expands began, the oldest entry of ~hel-selection-history~. So =(b + c)=
-reached by expanding from =b= gives no inside of the pair around it.
+Each =M-o= asks for the regions around the selection where the chain began.
+So when expanding from =b= reaches =(b + c)=, the next step skips the
+inside of the outer pair.
 
 ~syntax-ppss~ treats a string or a comment as one unit, so inside a comment
 expand goes from the word straight to the whole comment. In ~text-mode~,
@@ -1198,10 +1198,12 @@ its first in a backward one. So =miw= on =two three= selects =three=, and
 Helix also starts from ~range.cursor~ but keeps the whitespace; Hel drops it
 so that =w= then =miw= selects the word, not the space. At a bare point the
 cursor is the cursor character. At the end of the buffer the selection is
-empty, and =mi= and =ma= start from the character before point, or do
-nothing when that character is a newline. Only =M-o= looks at the whole
-selection. When the object is the cursor character itself, the command
-still selects it, because a selection that was not active changes.
+empty, and =mi= and =ma= start from the character before point. If there is
+no preceding character or it is a newline, there is no character to start
+from: the command signals a user error before choosing a producer. Only
+=M-o= looks at the whole selection. When the object is the cursor character
+itself, the command still selects it, because a selection that was not
+active changes.
 
 The producer gives candidates and the driver, ~hel-thing-nearest~, chooses.
 
@@ -1285,8 +1287,10 @@ Then the driver applies the same rules to every producer:
 - *A repeated key adds the next objects.* When the selection is exactly
   what the previous =mi= or =ma= selected, the key adds COUNT more objects,
   after the last one or, with a negative count, before the first. =M-i=
-  removes what the last press added. Functions rarely nest, so a second
-  press does not go to the enclosing function; =M-o= does.
+  removes what the last press added. The same key can then extend the
+  restored run again.
+  Functions rarely nest, so a second press does not go to the enclosing
+  function; =M-o= does.
 - *Selections of several cursors merge* (=:merge-selections t=).
 - *The driver pushes the old point to the mark ring* and writes the old
   selection to the history of =M-i=. *When no object is found, the
@@ -1782,6 +1786,10 @@ thing exists. A producer uses these rules to find things: the motion
 producer builds a paragraph from whole lines. A producer holds no settings
 about kinds of things.
 
+The syntax-table argument producer is a symbol: it needs no state of its
+own. Each argument keeps the position of its opening parenthesis, so two
+arguments are siblings when they share that position.
+
 A rule on how a word motion steps belongs to ~hel-word-motion-producer~,
 which serves both ~word~ and ~WORD~: a method on the name would need one
 copy per symbol. The two kinds differ only in the body: a run of word
@@ -1797,12 +1805,14 @@ A thing that has no source in a mode does not exist there: in Org mode,
 =mit= signals that no class is here. ~function~, ~comment~ and ~argument~
 have two sources each.
 
-~hel-bounds-of-thing-at~ returns the bounds of the innermost thing that holds
-the character at a position, for comments as for other things. The first
-applicable source decides the result, even when it finds nothing. Sentence
-motion and syntax-based expansion look up a comment at the start reported by
-the syntax parser, so they can recover its bounds even when the position
-that the parser examined is just past the comment.
+~hel-find-thing-at~ finds the innermost thing that holds the character at a
+position, for comments as for other things. ~hel-find-thing-producer~ returns
+the producer from the first applicable source. That producer decides the
+result even when it finds nothing. ~hel-bounds-of-thing-at~ returns just the
+bounds from that lookup. Sentence motion and syntax-based
+expansion look up a comment at the start reported by the syntax parser, so
+they can recover its bounds even when the position that the parser examined
+is just past the comment.
 
 A node is not a thing, because no operation dispatches on a kind of node.
 The hook ~hel-node-source-functions~ finds the node producer; a major mode
@@ -1812,10 +1822,11 @@ global ones. ~hel-use-lisp-nodes~ does this in the Lisp modes.
 ** The found thing
 
 A run producer returns a ~hel-thing~ with the requested name, the bounds,
-and any data its own methods need. Within one search, equal bounds identify
-the same thing regardless of the producer's data. The query producer keeps
-the full match: captures under the thing's name define its bounds and parent;
-other captures may supply information without defining the thing.
+the producer that found it, and any data its methods need. Within one search,
+equal bounds identify the same thing regardless of the producer's data.
+The query producer keeps the full match: captures under the thing's name
+define its bounds and parent; other captures may supply information without
+defining the thing.
 
 The rules of a thing fix the edges of the bounds that a producer found,
 through ~hel-thing-apply-rules~: a linewise thing takes its whole lines
@@ -1825,8 +1836,10 @@ bounds with a position, because the user sees the fixed bounds. So
 a ~WORD~ trims its punctuation whichever producer found it.
 
 Lookup takes a name. Once a thing has been found, operations such as finding
-its parent or sibling take the thing without repeating its name. They still
-take the producer, which knows how to interpret its data or find more things.
+its parent or sibling take the thing without repeating its name. The finding
+protocol takes an explicit producer so a search can keep using the same one
+across positions. A caller inspecting a string's delimiters passes just the
+found thing: its producer interprets the data it kept when finding the string.
 Word motions do not build things: the word motion producer can compute the
 range directly, including the stops at fences.
 

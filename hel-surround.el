@@ -418,8 +418,9 @@ text, the contents of a programming string or comment, or the local code scope.
 Include the containing literal as the outermost candidate, so selection
 can grow from a quotation inside it to the complete string."
   (cond ((derived-mode-p 'prog-mode)
-         (if-let* ((literal-pair (->> (hel-string-delimiters-bounds pos)
-                                      (apply #'hel-surround-pair-create))))
+         (if-let* ((literal-pair (-some->> (hel-find-thing-at 'string pos)
+                                   (hel-string-delimiter-bounds)
+                                   (apply #'hel-surround-pair-create))))
              (let* ((bounds (hel-surround-pair-inner-bounds literal-pair))
                     (pairs (when (hel-char-in-range-p pos bounds)
                              (hel--scan-quotation-pairs bounds pos quote-mark t))))
@@ -969,22 +970,21 @@ This lets `ma\"' followed by `mi\"' select the inside of the same string."
          (producer (or (if head
                            (hel-surround-pair-producer char head))
                        (user-error "No %c pair here" char))))
-    (hel--sync-selection-history)
+    (hel--sync-selection-history selection)
     (cl-flet ((kind-bounds (pair producer)
                 (if (eq kind :inner)
                     (hel-surround-pair-text-bounds producer pair)
                   (hel-surround-pair-outer-bounds pair))))
-      (let* ((before (hel--selection-entry))
-             (bounds (cond (hel-selection-history
-                            (hel-selection-bounds selection))
-                           ((not (hel-bare-cursor-p selection))
-                            (hel-selection-bounds trimmed))))
+      (let* ((bounds (cond (hel-selection-history
+                             (hel-selection-bounds selection))
+                            ((not (hel-bare-cursor-p selection))
+                             (hel-selection-bounds trimmed))))
              (match (or (when bounds
                           (hel--pair-match-holding producer bounds #'kind-bounds))
                         (hel--best-pair-match producer head))))
         (when match
           (-let [(pair . producer) (hel--pair-match-outward producer match count)]
-            (hel--select-step before (kind-bounds pair producer) 1)))))))
+            (hel--select-step selection (kind-bounds pair producer) 1)))))))
 
 (defun hel--pair-match-outward (producer match count)
   "Return MATCH after up to COUNT - 1 parent steps in PRODUCER.

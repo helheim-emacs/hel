@@ -309,7 +309,7 @@ With EXTEND, extend the selection as `hel-move-to-pos' does. Return the place."
           (far  (if (< 0 dir) end begin))
           (from (if (and (/= far to)
                          (hel--thing-motion-stop-at-p
-                          'word (hel-thing-producer 'word head) far dir))
+                          'word (hel-find-thing-producer 'word head) far dir))
                     far
                   near)))
     (hel-move-to-pos from to extend)

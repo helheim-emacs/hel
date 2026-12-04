@@ -513,22 +513,13 @@ Return non-nil if the selection changed."
       t)))
 
 (defun hel--tree-shrink-1 (producer)
-  "Shrink the selection one step. Return non-nil if it changed.
-Return to the selection before the last expand step. When the selection
-does not come from an expand step, select the first child of the node
-under the selection."
-  (hel--sync-selection-history)
-  (if hel-selection-history
-      (progn
-        (pop hel-selection-history)
-        (-let [(selection) (car hel-selection-history)]
-          (apply #'hel-select selection))
-        ;; The oldest entry alone is not a chain any more.
-        (unless (cdr hel-selection-history)
-          (setq hel-selection-history nil))
-        t)
-    ;; else
-    (hel--tree-select-first-child producer)))
+  "Shrink the selection one step. Return non-nil if a step was taken.
+If the selection bounds match the latest step, restore the previous
+selection in the chain. Otherwise use the syntax tree to shrink the
+selection: select the first child of the node under it."
+  (hel--sync-selection-history (hel-selection))
+  (or (hel--restore-previous-selection)
+      (hel--tree-select-first-child producer)))
 
 (defconst hel--tree-expand-commands '(hel-expand-selection-backward
                                       hel-expand-selection-forward
@@ -563,18 +554,17 @@ At a bare cursor, the selection is the cursor character, so the first step
 selects the smallest node that holds it and is larger. Return non-nil if
 the selection changed. SIDE is the side of the new selection where point
 goes: 1 for its end, -1 for its beginning."
-  (hel--sync-selection-history)
-  (let* ((before (hel--selection-entry))
-         (chain-start (or (-last-item hel-selection-history) before)))
+  (let ((before (hel-selection)))
+    (hel--sync-selection-history before)
     (when-let*
-        ((range (hel-selection-nonempty-bounds (car before)))
+        ((range (hel-selection-nonempty-bounds before))
+         (chain-start (or (hel--selection-history-start) before))
          (new-range
           ;; The steps come from the selection where this chain of
           ;; expands began, so the inside of an outer bracket pair
           ;; never becomes a step.
           (-> (hel-node-expand-steps producer
-                                     (hel-selection-nonempty-bounds
-                                      (car chain-start)))
+                                     (hel-selection-nonempty-bounds chain-start))
               (hel--smallest-larger-range range))))
       (hel-select new-range side)
       (hel--record-selection before)

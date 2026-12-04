@@ -645,6 +645,80 @@ The cursor character is the character after POS."
   (deactivate-mark)
   (goto-char pos))
 
+;;; Selection history
+
+(cl-defstruct (hel--selection-history-step
+               (:constructor hel--selection-history-step-create
+                             (selection &optional repeat-state))
+               (:copier nil))
+  "A step in the selection history."
+  (selection nil :documentation "The value returned by `hel-selection'.")
+  (repeat-state nil :documentation "State for repeating from this step."))
+
+(defun hel--sync-selection-history (selection)
+  "Sync the latest step of the history with SELECTION.
+If the bounds match, record SELECTION so that shrink restores its direction
+even after an exchange of point and mark. Keep the repeat state attached
+to those bounds. If the bounds differ, forget the history because it does
+not describe SELECTION."
+  (when-let* ((step (car hel-selection-history)))
+    (if (and (hel--selection-history-step-p step)
+             (equal (hel-selection-bounds
+                     (hel--selection-history-step-selection step))
+                    (hel-selection-bounds selection)))
+        (setf (hel--selection-history-step-selection step) selection)
+      (setq hel-selection-history nil))))
+
+(defun hel--selection-history-start ()
+  "Return the selection before the first step, or nil without history."
+  (-some-> (-last-item hel-selection-history)
+    (hel--selection-history-step-selection)))
+
+(defun hel--selection-history-repeat-state ()
+  "Return the repeat state of the latest step, or nil if none was recorded."
+  (-some-> (car hel-selection-history)
+    (hel--selection-history-step-repeat-state)))
+
+(defun hel--record-selection (before &optional repeat-state)
+  "Record the current selection with optional REPEAT-STATE.
+BEFORE is the selection before this step, as returned by `hel-selection'.
+If there is no history yet, record BEFORE as its starting selection."
+  (unless hel-selection-history
+    (push (hel--selection-history-step-create before)
+          hel-selection-history))
+  (push (hel--selection-history-step-create (hel-selection) repeat-state)
+        hel-selection-history))
+
+(defun hel--restore-previous-selection ()
+  "Restore the previous selection and return t, or nil without history.
+At the starting selection, clear the history because there is no earlier step."
+  (when hel-selection-history
+    (pop hel-selection-history)
+    (->> hel-selection-history
+         (-first-item)
+         (hel--selection-history-step-selection)
+         (apply #'hel-select))
+    (unless (cdr hel-selection-history)
+      (setq hel-selection-history nil))
+    t))
+
+(defun hel--select-step (before range side &optional repeat-state)
+  "Select RANGE as the next step of a chain of selections.
+Point goes to the end of RANGE that SIDE gives, and the old point goes to
+the mark ring. Record the new selection with optional REPEAT-STATE.
+BEFORE is the selection before this step, as returned by `hel-selection'.
+
+When RANGE has the same bounds as BEFORE, skip it so shrink does not
+have to pass through a duplicate step. At a bare cursor, record the
+step even if the bounds match, so a repeated key can go on from the
+object selected there."
+  (when (or (hel-bare-cursor-p before)
+            (not (equal range (hel-selection-bounds before))))
+    (hel-push-point)
+    (hel-select range side)
+    (hel--record-selection before repeat-state)
+    (hel-reveal-point-when-on-top)))
+
 ;;; Motions
 
 (cl-defun hel-skip-chars (chars &optional (direction 1))

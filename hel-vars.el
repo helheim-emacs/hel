@@ -459,19 +459,10 @@ The command `hel-extend-selection', bound to `v', toggles it. A motion
 command passes it as `:merge-selections' to `hel-define-command'.")
 
 (hel-defvar-permanent-local hel-selection-history nil
-  "The selections of expand and text object commands run one after another.
-The newest entry comes first and holds the current selection. The oldest
-entry holds the selection before the first of these commands.
-`hel-shrink-selection' returns to the previous entry.
-
-Each entry is a list (SELECTION RUN). SELECTION has the form that
-`hel-selection' returns.
-
-RUN is non-nil when a repeated command selects several text objects in a row.
-For example, select two functions with `mif mif'. The first `mif' creates the
-selection and the second one extends it. RUN is a list (KEY FIRST LAST).
-KEY is a list of the object name and the kind of range, `:inner' or `:around'.
-FIRST and LAST are the first and the last selected objects.")
+  "Selection steps made by expansion and text object commands, newest first.
+The newest step holds the latest selection; the oldest holds the selection
+before the chain began. `hel-shrink-selection' returns to the previous step.
+Each `hel--selection-history-step' may hold state for repeating its command.")
 
 (hel-defvar-permanent-local hel--selections-before-insert nil
   "The selections of all cursors before the command that started Insert state.

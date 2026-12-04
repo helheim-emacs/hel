@@ -709,7 +709,8 @@ comments. A jump selects comments of whole lines."
   "Without a parser, a comma at the level of the parentheses separates
 the arguments, and a comma in nested brackets or in a string does not."
   (hel-test-with #'python-mode (hel-test-mark hel-to--call "a,")
-    (should (hel-syntax-argument-producer-p (hel-thing-producer 'argument (point))))
+    (should (eq 'hel-syntax-argument
+                (hel-find-thing-producer 'argument (point))))
     (dolist (case '(("a," "a")
                     ("g(" "g(b, c)")
                     ("(b" "g(b, c)")
@@ -778,7 +779,7 @@ header comment."
     (hel-mark-around-argument 1)
     (should (equal (hel-test-selection) ", b"))
     (hel-test-goto ")\ng(")
-    (should-not (hel-thing-at 'argument (hel-thing-producer 'argument (point))
+    (should-not (hel-thing-at 'argument (hel-find-thing-producer 'argument (point))
                               (point)))
     (let ((inhibit-message t))
       (hel-test-goto "()")
@@ -790,7 +791,7 @@ header comment."
   "A search in small ranges finds the same arguments as one search over
 the whole buffer, from every position and in both directions."
   (hel-test-with #'python-mode (hel-test-mark hel-to--search-text "def first")
-    (let* ((producer (hel-thing-producer 'argument (point)))
+    (let* ((producer (hel-find-thing-producer 'argument (point)))
            (results (lambda ()
                       (cl-loop for pos from (point-min) to (point-max)
                                append (cl-loop for dir in '(1 -1)
@@ -801,7 +802,7 @@ the whole buffer, from every position and in both directions."
                     (funcall results)))
            (small (let ((hel--search-range-size 16))
                     (funcall results))))
-      (should (hel-syntax-argument-producer-p producer))
+      (should (eq 'hel-syntax-argument producer))
       (should (cl-some #'identity whole))
       (should (equal small whole)))))
 
@@ -812,7 +813,7 @@ arguments, with the same around ranges."
       (hel-test-mark "def f(self, a, b=[1, 2],\n      c=None):\n    return g(a, h(b, c), \"x, y\")\n" "def")
     (skip-unless (hel-treesit-text-objects-p (point)))
     (let ((query 'hel-treesit-query)
-          (syntax (hel-syntax-argument-producer--create)))
+          (syntax 'hel-syntax-argument))
       (cl-flet ((ranges (producer)
                   (cl-loop for pos from (point-min) below (point-max)
                            for thing = (hel-thing-nearest 'argument producer pos)
@@ -2134,7 +2135,7 @@ Return the objects that the check used."
   (hel-test-with #'text-mode (hel-test-mark hel-to--sentences "Three")
     (setq-local sentence-end-double-space nil)
     (dolist (object '(word WORD sentence paragraph))
-      (should (hel-thing-producer object (point))))))
+      (should (hel-find-thing-producer object (point))))))
 
 ;; Section "Sources and the definition of an object": "A user adds a source
 ;; with (push SOURCE (get 'function 'hel-thing-sources))." "The first source
@@ -3596,7 +3597,7 @@ table."
 (ert-deftest hel-thing-motion-range-of-words ()
   "A backward edge gives a range with its begin before its end."
   (hel-test-with #'fundamental-mode "one two three|"
-    (let ((word (hel-thing-producer 'word (point))))
+    (let ((word (hel-find-thing-producer 'word (point))))
       (should (equal (hel-thing-motion-range 'word word 9 1 :begin nil)
                      (cons 9 14)))
       (should (equal (hel-thing-motion-range 'word word 9 -1 :begin nil)
@@ -3608,7 +3609,7 @@ table."
   "With no word ahead, the motion over words returns nil, as the
 contract of `hel-thing-motion-range' says."
   (hel-test-with #'fundamental-mode "foo bar|"
-    (let ((word (hel-thing-producer 'word (point))))
+    (let ((word (hel-find-thing-producer 'word (point))))
       (should-not (hel-thing-motion-range 'word word (point-max) 1 :begin nil))
       (should-not (hel-thing-motion-range 'word word (point-max) 1 :end nil))
       (should-not (hel-thing-motion-range 'word word (point-min) -1 :begin nil))
@@ -3617,7 +3618,7 @@ contract of `hel-thing-motion-range' says."
 (ert-deftest hel-thing-motion-range-default-method ()
   (hel-test-with #'fundamental-mode "One. Two. Three.|"
     (let ((sentence-end-double-space nil)
-          (sentence (hel-thing-producer 'sentence (point))))
+          (sentence (hel-find-thing-producer 'sentence (point))))
       (should (equal (hel-thing-motion-range 'sentence sentence 7 1 :end nil)
                      (cons 7 10)))
       (should (equal (hel-thing-motion-range 'sentence sentence 7 -1 :begin nil)
