@@ -816,10 +816,11 @@ arguments, with the same around ranges."
           (syntax 'hel-syntax-argument))
       (cl-flet ((ranges (producer)
                   (cl-loop for pos from (point-min) below (point-max)
-                           for thing = (hel-thing-nearest 'argument producer pos)
+                           for thing = (hel-thing-near 'argument producer pos)
                            collect (and thing
                                         (list (hel-thing-bounds thing)
-                                              (hel-thing-around thing thing producer))))))
+                                              (hel-thing-around
+                                               'argument producer thing thing))))))
         (let ((expected (ranges query)))
           (should (cl-some #'identity expected))
           (should (equal (ranges syntax) expected)))))))
@@ -1354,7 +1355,9 @@ and argument in both directions."
                                               (car)))))
      (cl-loop for thing in known
               append (cl-loop for dir in '(1 -1)
-                              collect (-some-> (hel-thing-sibling thing producer dir)
+                              collect (-some-> (hel-thing-sibling
+                                                (hel-thing-name thing)
+                                                producer thing dir)
                                         (hel-thing-begin)))))))
 
 (ert-deftest hel-treesit-search-in-growing-ranges ()
@@ -1476,7 +1479,8 @@ parent of siblings, and the parent of the outer node when the nodes nest."
                                                          (point-min) (point-max))
                             (-map (lambda (thing)
                                     (treesit-node-type
-                                     (hel-thing-parent thing producer)))))
+                                     (hel-thing-parent
+                                      'function producer thing)))))
                        '("module" "block")))))))
 
 (ert-deftest hel-treesit-unbalanced-query-file ()
@@ -1763,19 +1767,19 @@ Return the objects that the check used."
                                        (and (member at expected) t)
                                      (null at)))
                          (list pos t))))))
-    ;; At the start of an object, `hel-thing-nearest' returns an object
+    ;; At the start of an object, `hel-thing-near' returns an object
     ;; that starts there too: the gap before it does not reach past it.
     (dolist (object objects)
       (let ((begin (hel-thing-begin object)))
         (should (equal (list begin begin)
-                       (list begin (-some-> (hel-thing-nearest name producer begin)
+                       (list begin (-some-> (hel-thing-near name producer begin)
                                      (hel-thing-begin)))))))
     ;; Siblings are inverse in the two directions.
     (dolist (object objects)
-      (when-let* ((sibling (hel-thing-sibling object producer 1)))
+      (when-let* ((sibling (hel-thing-sibling name producer object 1)))
         (cl-incf siblings)
         (should (equal (list (hel-to--key object)
-                             (-some-> (hel-thing-sibling sibling producer -1)
+                             (-some-> (hel-thing-sibling name producer sibling -1)
                                hel-to--key))
                        (list (hel-to--key object) (hel-to--key object))))))
     ;; A comment has no siblings: a count selects one comment.
@@ -2183,6 +2187,22 @@ Return the objects that the check used."
             (should (equal positions '(8 7)))))
       (put 'word 'hel-thing-sources sources))))
 
+(ert-deftest hel-to-repeat-keeps-the-run-producer ()
+  "A repeated text object command extends the run without choosing a source."
+  (let ((sources (get 'word 'hel-thing-sources))
+        (lookups 0))
+    (unwind-protect
+        (progn
+          (push (lambda (_pos) (cl-incf lookups) nil)
+                (get 'word 'hel-thing-sources))
+          (hel-test-with #'text-mode "|foo bar baz\n"
+            (hel-mark-around-word 1)
+            (should (equal (hel-test-selection) "foo "))
+            (hel-mark-around-word 1)
+            (should (equal (hel-test-selection) "foo bar "))
+            (should (= lookups 1))))
+      (put 'word 'hel-thing-sources sources))))
+
 ;;; The laws of the protocol
 
 ;; Section "The finding operations have two levels" and "Tests": the laws of the protocol on the
@@ -2199,9 +2219,10 @@ Return the objects that the check used."
            (five (hel-to--object-with-text objects "Five six.")))
       (should three)
       (should five)
-      (should (equal (-some-> (hel-thing-sibling three producer 1) hel-to--key)
+      (should (equal (-some-> (hel-thing-sibling name producer three 1)
+                       hel-to--key)
                      (hel-to--key five)))
-      (should-not (hel-thing-sibling five producer 1)))))
+      (should-not (hel-thing-sibling name producer five 1)))))
 
 ;; Section "The ranges of an object": the gap of a sentence is the blanks
 ;; on its line, and a gap may not end at a line end. Section "The finding
@@ -2237,13 +2258,15 @@ Return the objects that the check used."
            (h (hel-to--object-with-text objects "def h(self):\n        pass"))
            (top (hel-to--object-with-text objects "def top(x):\n    return x")))
       (should (and f h top))
-      (should (equal (-some-> (hel-thing-sibling f producer 1) hel-to--key)
+      (should (equal (-some-> (hel-thing-sibling name producer f 1) hel-to--key)
                      (hel-to--key h)))
       ;; The class holds no more methods, so h has no forward sibling.
-      (should-not (hel-thing-sibling h producer 1))
+      (should-not (hel-thing-sibling name producer h 1))
       ;; The decorated function is the next sibling of top, with its
       ;; decorator (section "The object").
-      (should (equal (-some-> (hel-thing-sibling top producer 1) hel-to--text string-trim)
+      (should (equal (-some-> (hel-thing-sibling name producer top 1)
+                       hel-to--text
+                       string-trim)
                      "@dec\ndef last(y, z):\n    def inner():\n        pass")))))
 
 ;; Section "The finding operations have two levels" and "Tests": the laws of the protocol on the
@@ -2267,7 +2290,9 @@ Return the objects that the check used."
       (should (equal (-some-> (hel-thing-next name producer (hel-thing-end a) 1)
                        hel-to--text string-trim)
                      "def m(self):\n        pass"))
-      (should (equal (-some-> (hel-thing-sibling a producer 1) hel-to--text string-trim)
+      (should (equal (-some-> (hel-thing-sibling name producer a 1)
+                       hel-to--text
+                       string-trim)
                      "def b():\n    pass")))))
 
 ;; Section "The finding operations have two levels" and "Tests": the laws of the protocol on the

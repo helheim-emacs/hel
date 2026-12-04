@@ -469,7 +469,9 @@ direction of the selection and the history of =M-i= exist once.
 
 ** Choosing a producer
 
-A command chooses its producer each time it runs, at the cursor:
+A command chooses its producer at the cursor when it starts a search.
+A repeated text object command extends the existing run with the producer
+that found it, so the same producer interprets the things in the run.
 
 - *Expand and the node commands* use the tree-sitter nodes when the buffer
   has a parser, and the syntax table otherwise.
@@ -1205,7 +1207,7 @@ from: the command signals a user error before choosing a producer. Only
 itself, the command still selects it, because a selection that was not
 active changes.
 
-The producer gives candidates and the driver, ~hel-thing-nearest~, chooses.
+The producer gives candidates and the driver, ~hel-thing-near~, chooses.
 
 ~hel-thing-at~ returns the innermost object that holds the character under
 the cursor. ~hel-thing-next~ returns the nearest object in a direction
@@ -1696,7 +1698,7 @@ primitives and gets every command.
 | ~hel-thing-sibling~           | algorithm | built from =next= and =parent=                |
 | ~hel-thing-around~            | algorithm | built from =after-gap=, =gap-end-allowed-p=   |
 |                               |           | and the header comment                        |
-| ~hel-thing-nearest~           | algorithm | built from =candidates= and =after-gap=       |
+| ~hel-thing-near~              | algorithm | built from =candidates= and =after-gap=       |
 | ~hel-thing-motion-range~      | algorithm | built from =under= and =next=                 |
 
 =at= and =next= are the minimum, because neither one gives the other. They
@@ -1778,7 +1780,7 @@ the way the thing was found affects the answer:
 | ~hel-thing-parent~                            | producer           | a query finds the common ancestor of the nodes   |
 | ~hel-thing-motion-range~                      | producer           | a word motion does not cross a fence             |
 | ~hel-thing-apply-rules~                       | name               | a WORD leaves out the punctuation around it      |
-| ~hel-thing-nearest~                           | name and producer  | =miW= on a fence selects the WORD behind it      |
+| ~hel-thing-near~                              | name and producer  | =miW= on a fence selects the WORD behind it      |
 
 A fixed fact of a kind is a property of its name. A lookup rule can
 specialize on the name, because its operation takes the name before any
@@ -1848,7 +1850,7 @@ range directly, including the stops at fences.
 #+begin_example
 ┌────────────────────────────────────────────────────────────────────┐
 │ Run    at, candidates, next, sibling, after-gap,                   │
-│        gap-end-allowed-p, parent, around, edge, nearest            │
+│        gap-end-allowed-p, parent, around, edge, near               │
 │        value:      hel-thing, the same for every producer          │
 │        producers:  motion, query, comment, syntax argument         │
 │        things:     word, WORD, sentence, paragraph, function,      │
@@ -1863,12 +1865,13 @@ range directly, including the stops at fences.
 └────────────────────────────────────────────────────────────────────┘
 #+end_example
 
-A /run producer/ gives things one after another; its operations are the
-~hel-thing-*~ generics, and they take the producer and either a name or
-a found thing. A /tree producer/ knows the parent and the children of a
-node; its operations are
-the ~hel-node-*~ generics, and they take only the producer, because a tree
-of any kind is a tree of nodes.
+A /run producer/ gives things one after another. Its operations take the
+name and producer separately so a method can specialize on either one.
+A found thing carries both, so a caller that works from it can use the
+same name and producer without choosing a source again.
+A /tree producer/ knows the parent and the children of a node. The tree
+operations take the producer but no name, because a tree of any kind
+is a tree of nodes.
 
 The levels do not overlap, and neither refines the other. No tree producer
 gives the next thing. A run producer knows the parent of a thing only as
@@ -1892,7 +1895,7 @@ The laws of the primitives, checked on every model:
 - The backward sibling of the forward sibling is the object itself.
 - ~hel-thing-after-gap~ moves in its direction or stays, and a second call
   from its own result returns that result.
-- At the start of an object, ~hel-thing-nearest~ returns an object that
+- At the start of an object, ~hel-thing-near~ returns an object that
   starts there too.
 
 Two producers replace a default algorithm by a rule of their own:
