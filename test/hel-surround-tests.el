@@ -155,7 +155,10 @@ so a pair does not cross a blank line in a buffer without defuns."
     (hel-test-with #'text-mode "x <a\n\nb|c> y"
       (should-not (hel-surround-pair-at producer (point))))
     (hel-test-with #'text-mode "x |<a\n\nbc> y"
-      (should-not (hel-surround-pair-at producer (point))))))
+      (should-not (hel-surround-pair-at producer (point))))
+    (hel-test-with #'emacs-lisp-mode "(foo <a ; >\n x|>)"
+      (let ((pair (hel-surround-pair-at producer (point))))
+        (should (equal (hel-surround-pair-outer-bounds pair) '(6 . 16)))))))
 
 (ert-deftest hel-surround-pair-producer-laws ()
   "Every producer keeps the laws of `hel-surround-pair-at' and `hel-surround-pair-parent'."
@@ -164,6 +167,8 @@ so a pair does not cross a blank line in a buffer without defuns."
                                     ,(hel-surround-brackets-producer-create ?\( ?\)))
                    (emacs-lisp-mode "(a (b \"(x)\" [c]) ;; (d)\n (e))"
                                     ,(hel-surround-brackets-producer-create ?\[ ?\]))
+                   (emacs-lisp-mode "(a (b \"(x)\" [c]) ;; (d)\n (e))"
+                                    ,(hel-surround-brackets-producer-create nil nil))
                    (c-mode "f(a, g(b), \"(\"); { x[1]; }"
                            ,(hel-surround-brackets-producer-create ?\( ?\)))
                    (text-mode "x <a <b> c> y"
@@ -331,13 +336,23 @@ so a pair does not cross a blank line in a buffer without defuns."
 (ert-deftest hel-surround-native-brackets-skip-comment-closers ()
   "Section \"The innermost brackets or quotes\": skip closers in comments."
   (hel-test-with #'emacs-lisp-mode "(head ( ; )\n |x))"
-    (let* ((parse-sexp-ignore-comments nil)
-           (producer 'hel-surround-brackets)
-           (pair (hel-surround-pair-at producer (point))))
-      (should (equal (hel-surround-pair-outer-bounds pair) '(7 . 16)))
-      (should (equal (hel-surround-pair-outer-bounds
-                      (hel-surround-pair-parent producer pair))
-                     '(1 . 17))))))
+    (let ((parse-sexp-ignore-comments nil))
+      (-each '(?b ?\()
+        (lambda (key)
+          (let* ((producer (hel-surround-pair-producer key (point)))
+                 (pair (hel-surround-pair-at producer (point))))
+            (should (equal (hel-surround-pair-outer-bounds pair) '(7 . 16)))
+            (should (equal (hel-surround-pair-outer-bounds
+                            (hel-surround-pair-parent producer pair))
+                           '(1 . 17)))))))))
+
+(ert-deftest hel-surround-explicit-brackets-require-declared-mates ()
+  "Section \"Finding a pair\": a key in code cannot override native mates."
+  (hel-test-with #'text-mode "(fo|o)"
+    (with-syntax-table (copy-syntax-table (syntax-table))
+      (modify-syntax-entry ?\( "(]")
+      (hel-test-press! "m a (")
+      (should (equal (hel-test-render) "(fo|o)")))))
 
 (ert-deftest hel-surround-native-quotes-use-syntax-properties ()
   "Native string fences are editable, but are not quotation marks."
@@ -369,6 +384,15 @@ so a pair does not cross a blank line in a buffer without defuns."
                   ,@hel-surround-alist))
     (hel-test-press! "m i b")
     (should (equal (hel-test-render) "([ ^foo| ])"))))
+
+(ert-deftest hel-surround-native-brackets-ignore-brackets-in-strings ()
+  "Section \"The innermost brackets or quotes\": only explicit keys search strings."
+  (hel-test-with #'emacs-lisp-mode "(foo \"[x|y]\")"
+    (hel-test-press! "m a [")
+    (should (equal (hel-test-selection) "[xy]")))
+  (hel-test-with #'emacs-lisp-mode "(foo \"[x|y]\")"
+    (hel-test-press! "m a b")
+    (should (equal (hel-test-selection) "(foo \"[xy]\")"))))
 
 (ert-deftest hel-surround-pair-parent-walks-outward ()
   "The parents of a pair are the pairs around it, the innermost first."

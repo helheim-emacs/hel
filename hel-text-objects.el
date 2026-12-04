@@ -1770,7 +1770,9 @@ Return the part of COUNT that is left to move, with the sign of COUNT."
   "For a function, return the start of the surrounding bracket pair.
 A function that a motion finds has no parent node. So `2 maf' selects
 only functions inside the same bracket pair, as it does for sexps."
-  (nth 1 (save-excursion (syntax-ppss (hel-thing-begin thing)))))
+  (save-excursion
+    (->> (syntax-ppss (hel-thing-begin thing))
+         (nth 1))))
 
 ;;;; Class
 

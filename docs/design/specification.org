@@ -1522,10 +1522,14 @@ at the cursor, even when another pair starts farther ahead.
   string at the cursor is searched first, and then the code around it: on
   =(foo "(|" 1)=, =ma(= selects the whole list. The string search stays
   within the innermost string captured by the language query, or uses the
-  syntax table if that query is unavailable. =<= and =>= become
-  brackets through a separate syntax table when the mode does not treat
-  them as brackets. A parse with a separate table stays inside the enclosing
-  defun or, if none contains the cursor character, the current paragraph.
+  syntax table if that query is unavailable. In code, the pair must use
+  the key's opening and closing characters and follow the syntax table's
+  mate declarations. If the table does not give those characters opening
+  and closing bracket syntax, as with =<= and =>= in text mode, a separate
+  table declares them as mates. Both the parse and the search for the closer
+  stay within the enclosing defun or, if none contains the cursor character,
+  the current paragraph, so the temporary syntax does not affect code
+  outside that scope.
 - *Two strings*, such as =<<= and =>>=, pair up by searching the text. With
   =:balanced=, the search skips nested pairs. By default it stays within
   the enclosing defun or the current paragraph. A producer can give its
@@ -1573,12 +1577,15 @@ inside a string belong to its text.
 
 ** The innermost brackets or quotes
 
-=b= finds brackets in the buffer's effective syntax, ignoring brackets in
-comments so they cannot close a pair in code. At least one delimiter must
-name the other and neither may name a different character, because balancing
+=b= accepts any bracket pair in the buffer's effective syntax. Unlike an
+individual bracket key, it does not search the text of a string or comment
+or declare new brackets. Angle brackets count only where the mode declares
+them, regardless of how their individual keys are configured.
+
+When searching code, both kinds of keys skip comments so a bracket inside
+a comment cannot close a pair in code. At least one delimiter must name
+the other and neither may name a different character, because balancing
 the nesting depth alone does not prove that they match.
-Angle brackets count only where the mode declares them; the individual
-bracket keys keep their own search rules.
 
 =q= accepts the quotation marks of its context. The explicit keys
 limit the search to their own mark; a change to one key does not change

@@ -130,10 +130,16 @@ if the match bounds must agree in both search directions.")
   (balanced nil :documentation "\
 When non-nil, the nested pairs of LEFT and RIGHT are skipped. The pairs
 then nest, and a pair has a parent.")
-  (limits #'hel--surround-default-scope :documentation "\
+  (limits #'hel--surround-default-limits :documentation "\
 A function that takes a position and returns the (BEGIN . END) bounds of
 the search. By default use the enclosing defun or paragraph. A nil function
 or a nil return value leaves the search unrestricted."))
+
+(defun hel--surround-default-limits (pos)
+  "Return the bounds of the enclosing defun or paragraph at POS."
+  (if (derived-mode-p 'prog-mode)
+      (hel-bounds-of-thing-at 'function pos)
+    (hel-bounds-of-thing-at 'paragraph pos)))
 
 (defun hel--surround-search (string dir bound regexp?)
   "Return the bounds of the next match of STRING in direction DIR.
@@ -219,117 +225,56 @@ Search within LIMITS, skipping nested pairs when BALANCED? is non-nil."
     (when (< pos close-end)
       (hel-surround-pair-create open-begin open-end close-begin close-end))))
 
-(defun hel--surround-default-scope (pos)
-  "Return the bounds of the enclosing defun or paragraph at POS.
-Use a defun when the major mode provides defun motion and the defun
-contains the char at POS."
-  (save-match-data
-    (save-excursion
-      (goto-char pos)
-      (or (when (or (derived-mode-p 'prog-mode)
-                    beginning-of-defun-function)
-            (when-let* ((bounds (bounds-of-thing-at-point 'defun))
-                        ((hel-char-in-range-p pos bounds)))
-              bounds))
-          (bounds-of-thing-at-point 'paragraph)
-          (cons pos pos)))))
-
 ;;;; Brackets
 
 (cl-defstruct (hel-surround-brackets-producer
-               (:constructor hel-surround-brackets-producer-create (open close))
+               (:constructor hel-surround-brackets-producer-create (brackets))
                (:copier nil))
-  "Find bracket pairs of one shape."
-  (open  nil :documentation "The opening bracket, a character.")
-  (close nil :documentation "The closing bracket, a character."))
+  "Find bracket pairs or any native bracket pair.
+BRACKETS is either cons cell with characters or nil for any."
+  (brackets nil :documentation "The cons cell with bracket characters, or nil."))
 
 (defun hel-surround-brackets-source (open close)
-  "Return a source for `hel-surround-brackets-producer'.
-A source is a function of a position that returns producer for the
-OPEN and CLOSE brackets, two characters."
-  (-const (hel-surround-brackets-producer-create open close)))
-
-(defun hel--pair-syntax-table (open close)
-  "Return a syntax table in which OPEN and CLOSE are a pair of brackets."
-  (if (and (eq ?\( (char-syntax open))
-           (eq ?\) (char-syntax close)))
-      (syntax-table)
-    ;; else
-    (let ((table (make-syntax-table (syntax-table))))
-      (modify-syntax-entry open  (format "(%c" close) table)
-      (modify-syntax-entry close (format ")%c" open) table)
-      table)))
-
-(defun hel--syntax-pair-at (producer pos &optional around?)
-  "Return the innermost pair of PRODUCER at POS, or nil.
-With AROUND? non-nil, skip a pair opening at POS to find its parent."
-  (let* ((open  (hel-surround-brackets-producer-open producer))
-         (close (hel-surround-brackets-producer-close producer))
-         (table (hel--pair-syntax-table open close))
-         (limits (unless (eq table (syntax-table))
-                   (hel--surround-default-scope pos))))
-    (cl-flet* ((create-pair (begin)
-                 ;; Return the pair of brackets that opens at BEGIN, or nil.
-                 (with-syntax-table table
-                   (when-let* ((end (ignore-errors (scan-lists begin 1 0))))
-                     (hel-surround-pair-create begin (1+ begin) (1- end) end))))
-               (find-pair ()
-                 (if (and (not around?)
-                          (eq open (char-after pos)))
-                     (create-pair pos)
-                   ;; else
-                   (save-excursion
-                     (-some->> (hel--parse-state pos table (point-min))
-                       (nth 9)
-                       (reverse)
-                       (-first (lambda (begin)
-                                 (eq open (char-after begin))))
-                       (create-pair))))))
-      (if limits
-          (save-restriction
-            (narrow-to-region (car limits) (cdr limits))
-            (find-pair))
-        (find-pair)))))
-
-(defun hel--parse-state (pos table start)
-  "Return the parse state at POS with syntax TABLE.
-Only the buffer's table can use the cached parse. For another table,
-parse from START so that its state does not enter the cache."
-  (if (eq table (syntax-table))
-      (syntax-ppss pos)
-    (save-excursion
-      (with-syntax-table table
-        (parse-partial-sexp start pos)))))
+  "Return a source for the bracket characters OPEN and CLOSE.
+When both are nil, the source finds any native bracket pair."
+  (let ((brackets (if (and open close)
+                      (cons open close))))
+    (-const (hel-surround-brackets-producer-create brackets))))
 
 (cl-defmethod hel-surround-pair-at ((producer hel-surround-brackets-producer) pos)
-  "Search the text of the comment or the string at POS first."
-  (let ((limits (or (hel-bounds-of-thing-at 'comment pos)
-                    (hel-bounds-of-thing-at 'string pos))))
-    (or (when limits
-          (hel-surround-pair-at (hel--literal-bracket-producer producer limits)
-                                pos))
-        (hel--syntax-pair-at producer (if limits (car limits) pos)))))
+  "For explicit brackets, search the comment or string at POS first."
+  (let ((brackets (hel-surround-brackets-producer-brackets producer)))
+    (or
+     ;; Inside comment or string `syntax-ppss' can't be used, search literally.
+     (when-let* (((brackets)
+                  (limits (or (hel-bounds-of-thing-at 'comment pos)
+                              (hel-bounds-of-thing-at 'string pos)))
+                  (literal-producer (hel-surround-text-pair-producer-create
+                                     :left  (string (car brackets))
+                                     :right (string (cdr brackets))
+                                     :balanced t
+                                     :limits (-const limits)))))
+       (hel-surround-pair-at literal-producer pos))
+     ;; Not inside comment or string, or nothing was found inside them.
+     (hel--surround-brackets-at brackets pos))))
 
-(cl-defmethod hel-surround-pair-parent ((producer hel-surround-brackets-producer)
-                                        pair)
-  "Search the text of the comment or the string of PAIR first."
-  (let* ((pos (hel-surround-pair-open-begin pair))
-         (limits (or (hel-bounds-of-thing-at 'comment pos)
-                     (hel-bounds-of-thing-at 'string pos))))
-    (or (when (and limits (< (car limits) pos))
-          (hel-surround-pair-parent (hel--literal-bracket-producer producer limits)
-                                    pair))
-        (hel--syntax-pair-at producer
-                             (if limits (car limits) pos)
-                             t))))
-
-(defun hel--literal-bracket-producer (producer limits)
-  "Return a producer that finds PRODUCER's brackets as text in LIMITS."
-  (hel-surround-text-pair-producer-create
-   :left  (string (hel-surround-brackets-producer-open producer))
-   :right (string (hel-surround-brackets-producer-close producer))
-   :balanced t
-   :limits (-const limits)))
+(cl-defmethod hel-surround-pair-parent ((producer hel-surround-brackets-producer) pair)
+  "For explicit brackets, search for a parent in the same comment or string first."
+  (let ((pos (hel-surround-pair-open-begin pair))
+        (brackets (hel-surround-brackets-producer-brackets producer)))
+    (or
+     ;; Inside comment or string `syntax-ppss' can't be used, search literally.
+     (when-let* (((brackets)
+                  (limits (or (hel-bounds-of-thing-at 'comment pos)
+                              (hel-bounds-of-thing-at 'string pos)))
+                  (literal-producer (hel-surround-text-pair-producer-create
+                                     :left  (string (car brackets))
+                                     :right (string (cdr brackets))
+                                     :balanced t
+                                     :limits (-const limits)))))
+       (hel-surround-pair-parent literal-producer pair))
+     ;; Not inside comment or string, or nothing was found inside them.
+     (hel--surround-brackets-at brackets pos t))))
 
 (cl-defmethod hel-surround-pair-text-bounds ((_producer hel-surround-brackets-producer)
                                              pair)
@@ -337,48 +282,58 @@ parse from START so that its state does not enter the cache."
   (-> (hel-surround-pair-padded pair)
       (hel-surround-pair-inner-bounds)))
 
-(cl-defmethod hel-surround-pair-at ((_producer (eql 'hel-surround-brackets)) pos)
+(defun hel--surround-brackets-at (brackets pos &optional around?)
+  "Return the BRACKETS pair surrounding or at POS or nil.
+With AROUND? ignore a pair opening at POS and look only for surrounding.
+If BRACKETS is nil, then look for any brackets pair."
   (save-excursion
-    (let* ((state (syntax-ppss pos))
-           (opening-brackets (reverse (nth 9 state))))
-      (when (and (not (or (nth 3 state)   ; not inside string
-                          (nth 4 state)   ; not inside comment
-                          (nth 5 state))) ; character at POS is not escaped
-                 ;; character at POS is an opening bracket
-                 (eq 4 (syntax-class (syntax-after pos))))
-        (push pos opening-brackets))
-      (->> opening-brackets
-           (-some #'hel--native-bracket-from-open)))))
+    (if (or (null brackets)
+            (and (eq ?\( (char-syntax (car brackets)))
+                 (eq ?\) (char-syntax (cdr brackets)))))
+        (hel--surround-brackets-at-1 pos brackets around?)
+      ;; else
+      (let ((table (let ((table (make-syntax-table (syntax-table))))
+                       (modify-syntax-entry open  (format "(%c" close) table)
+                       (modify-syntax-entry close (format ")%c" open) table)
+                       table))
+              (limits (hel--surround-default-limits pos)))
+          (with-syntax-table table
+            (save-restriction
+              (narrow-to-region (car limits) (cdr limits))
+              (hel--surround-brackets-at-1 pos brackets around?
+                                  (parse-partial-sexp (car limits) pos))))))))
 
-(cl-defmethod hel-surround-pair-parent ((_producer (eql 'hel-surround-brackets)) pair)
-  (save-excursion
-    (->> (syntax-ppss (hel-surround-pair-open-begin pair))
-         (nth 9)
-         (reverse)
-         (-some #'hel--native-bracket-from-open))))
-
-(cl-defmethod hel-surround-pair-text-bounds ((_producer (eql 'hel-surround-brackets)) pair)
-  "Leave out the whitespace at the edges of the text."
-  (-> (hel-surround-pair-padded pair)
-      (hel-surround-pair-inner-bounds)))
-
-(defun hel--native-bracket-from-open (begin)
-  "Return the bracket pair opening at BEGIN, or nil if no closer matches.
-At least one delimiter must name the other in its syntax descriptor, and neither
-may name a different char: nesting depth alone cannot distinguish a matching
-closer from a different kind of bracket."
-  (let ((parse-sexp-ignore-comments t))
-    (when-let* ((end (ignore-errors (scan-lists begin 1 0)))
-                (closing (syntax-after (1- end)))
-                ((eq 5 (syntax-class closing))))
-      (let ((open-mate (cdr (syntax-after begin)))
-            (close-mate (cdr closing)))
-        (when (and (or open-mate close-mate)
-                   (or (not open-mate)
-                       (eq open-mate (char-before end)))
-                   (or (not close-mate)
-                       (eq close-mate (char-after begin))))
-          (hel-surround-pair-create begin (1+ begin) (1- end) end))))))
+(cl-defun hel--surround-brackets-at-1 ( brackets pos around?
+                                        &optional (state (syntax-ppss pos)))
+  "Return the BRACKETS pair surrounding or at POS or nil.
+With AROUND? skip a pair opening at POS, if any, and look only for surrounding.
+STATE is a result of `parse-partial-sexp'"
+  (let ((opening-brackets-positions (reverse (nth 9 state))))
+    (when (and (not around?)
+               (not (or (nth 8 state)   ; at the beginning of string or comment
+                        (nth 5 state))) ; char at POS is escaped
+               (eq 4 (syntax-class (syntax-after pos))))
+      (push pos opening-brackets-positions))
+    (->> opening-brackets-positions
+         (-some (lambda (begin)
+                  (if-let* (((or (not brackets)
+                                 (eq (car brackets)
+                                     (char-after begin))))
+                            (end (let ((parse-sexp-ignore-comments t))
+                                   (ignore-errors (scan-lists begin 1 0))))
+                            ((or (not brackets)
+                                 (eq (cdr brackets)
+                                     (char-before end))))
+                            (open (cdr (syntax-after begin)))
+                            (close (-if-let* ((desriptor (syntax-after (1- end)))
+                                              ((eq 5 (syntax-class desriptor))))
+                                       (cdr desriptor)))
+                            ((or open close))
+                            ((or (not open)
+                                 (eq open (char-before end))))
+                            ((or (not close)
+                                 (eq close (char-after begin)))))
+                      (hel-surround-pair-create begin (1+ begin) (1- end) end)))))))
 
 ;;;; Quotes
 
@@ -430,7 +385,10 @@ can grow from a quotation inside it to the complete string."
            ;; else
            (if-let* ((comment (hel-bounds-of-thing-at 'comment pos)))
                (hel--scan-quotation-pairs comment pos quote-mark nil)
-             (->> (if quote-mark (list quote-mark) '(?\" ?' ?`))
+             ;; else
+             (->> (if quote-mark
+                      (list quote-mark)
+                    '(?\" ?' ?`))
                   (-keep (lambda (quote-mark)
                            (hel--quoted-pair-by-syntax quote-mark pos)))))))
         (t
@@ -447,14 +405,15 @@ delimiter, so prefixes and tags do not hide the quote marks."
   (save-excursion
     (save-match-data
       (goto-char (hel-surround-pair-open-begin literal))
-      (when (re-search-forward hel--quotation-mark-regexp
-                               (hel-surround-pair-open-end literal) t)
-        (let* ((open (char-before))
-               (close (alist-get open hel--quotation-marks)))
-          (when (and close (or (not quote-mark) (eq quote-mark open)))
-            (goto-char (hel-surround-pair-close-begin literal))
-            (search-forward (char-to-string close)
-                            (hel-surround-pair-close-end literal) t)))))))
+      (when-let* (((re-search-forward hel--quotation-mark-regexp
+                                      (hel-surround-pair-open-end literal) t))
+                  (open (char-before))
+                  (close (alist-get open hel--quotation-marks))
+                  ((or (not quote-mark)
+                       (eq quote-mark open))))
+        (goto-char (hel-surround-pair-close-begin literal))
+        (search-forward (char-to-string close)
+                        (hel-surround-pair-close-end literal) t)))))
 
 (defun hel--scan-quotation-pairs (limits pos quote-mark string?)
   "Return the balanced quote pairs in LIMITS that contain the char at POS.
@@ -468,22 +427,26 @@ avoid storing unrelated pairs."
       (goto-char (car limits))
       (let (openings pairs)
         (while (re-search-forward hel--quotation-mark-regexp (cdr limits) t)
-          (let* ((end (point))
-                 (char (char-before end))
-                 (opening (assq char hel--quotation-marks))
-                 (key (or (car opening) (car (rassq char hel--quotation-marks))))
-                 (starts (alist-get key openings)))
-            (when (and (or (not quote-mark) (eq key quote-mark))
-                       (not (hel--word-apostrophe-p char (1- end) limits)))
-              (let ((begin (hel--quotation-delimiter-begin end (car limits) string?)))
-                (if (and opening (or (not (eq char (cdr opening))) (not starts)))
-                    (setf (alist-get key openings) (cons (cons begin end) starts))
-                  (when starts
-                    (setf (alist-get key openings) (cdr starts))
-                    (-let (((open-begin . open-end) (car starts)))
-                      (when (and (<= open-begin pos) (< pos end))
-                        (push (hel-surround-pair-create open-begin open-end begin end)
-                              pairs)))))))))
+          (when-let* ((end (point))
+                      (char (char-before end))
+                      (opening (assq char hel--quotation-marks))
+                      (key (or (car opening)
+                               (car (rassq char hel--quotation-marks))))
+                      ((or (not quote-mark)
+                           (eq key quote-mark)))
+                      ((not (hel--word-apostrophe-p char (1- end) limits)))
+                      (begin (hel--quotation-delimiter-begin end (car limits) string?))
+                      (starts (alist-get key openings)))
+            (cond ((and opening
+                        (or (not (eq char (cdr opening)))
+                            (not starts)))
+                   (setf (alist-get key openings) (cons (cons begin end) starts)))
+                  (starts
+                   (-let (((open-begin . open-end) (car starts)))
+                     (setf (alist-get key openings) (cdr starts))
+                     (when (hel-char-in-range-p pos (cons open-begin end))
+                       (push (hel-surround-pair-create open-begin open-end begin end)
+                             pairs)))))))
         (nreverse pairs)))))
 
 (defun hel--word-apostrophe-p (char pos bounds)
@@ -516,9 +479,10 @@ own syntax so it cannot pair across those boundaries."
   (-when-let ((begin . end)
               (if (eq (char-syntax quote-mark) ?\")
                   (hel--bounds-of-syntax-string-at pos)
-                (-let (((start . stop) (hel--surround-default-scope pos))
-                       (table (make-syntax-table (syntax-table))))
-                  (modify-syntax-entry quote-mark "\"" table)
+                (-let (((start . stop) (hel--surround-default-limits pos))
+                       (table (let ((table (make-syntax-table (syntax-table))))
+                                (modify-syntax-entry quote-mark "\"" table)
+                                table)))
                   (save-excursion
                     (save-restriction
                       (narrow-to-region start stop)
@@ -735,32 +699,31 @@ PRODUCER that found it."
 ;;; The key table
 
 (defvar-local hel-surround-alist
-  `((?\( :delimiters ("(" . ")") :padding t
-         :source ,(hel-surround-brackets-source ?\( ?\)))
-    (?\) :delimiters ("(" . ")")
-         :source ,(hel-surround-brackets-source ?\( ?\)))
-    (?\[ :delimiters ("[" . "]") :padding t
-         :source ,(hel-surround-brackets-source ?\[ ?\]))
-    (?\] :delimiters ("[" . "]")
-         :source ,(hel-surround-brackets-source ?\[ ?\]))
-    (?{  :delimiters ("{" . "}") :padding t
-         :source ,(hel-surround-brackets-source ?{ ?}))
-    (?}  :delimiters ("{" . "}")
-         :source ,(hel-surround-brackets-source ?{ ?}))
-    (?<  :delimiters ("<" . ">") :padding t
-         :source ,(hel-surround-brackets-source ?< ?>))
-    (?>  :delimiters ("<" . ">")
-         :source ,(hel-surround-brackets-source ?< ?>))
-    (?b  :delimiters ("(" . ")")
-         :source ,(-const 'hel-surround-brackets))
+  `((?\( :source ,(hel-surround-brackets-source ?\( ?\)))
+         :delimiters ("(" . ")") :padding t
+    (?\) :source ,(hel-surround-brackets-source ?\( ?\)))
+         :delimiters ("(" . ")") :padding t
+    (?\[ :source ,(hel-surround-brackets-source ?\[ ?\]))
+         :delimiters ("(" . ")") :padding t
+    (?\] :source ,(hel-surround-brackets-source ?\[ ?\]))
+         :delimiters ("(" . ")") :padding t
+    (?{  :source ,(hel-surround-brackets-source ?{ ?}))
+         :delimiters ("(" . ")") :padding t
+    (?}  :source ,(hel-surround-brackets-source ?{ ?}))
+         :delimiters ("(" . ")") :padding t
+    (?<  :source ,(hel-surround-brackets-source ?< ?>))
+         :delimiters ("(" . ")") :padding t
+    (?>  :source ,(hel-surround-brackets-source ?< ?>))
+         :delimiters ("(" . ")") :padding t
+    (?b  :source ,(hel-surround-brackets-source nil nil))
+         :delimiters ("(" . ")") :padding t
     (?\" :source ,(hel-surround-quote-source ?\"))
     (?'  :source ,(hel-surround-quote-source ?'))
     (?`  :source ,(hel-surround-quote-source ?`))
-    (?q  :delimiters ("\"" . "\"")
-         :source ,(hel-surround-quote-source nil))
-    (?x  :delimiters hel-surround-read-tag
-         :padding linewise
-         :source hel-surround-tag-source))
+    (?q  :source ,(hel-surround-quote-source nil)
+         :delimiters ("(" . ")") :padding t)
+    (?x  :source hel-surround-tag-source
+         :delimiters hel-surround-read-tag :padding linewise))
   "The delimiters, padding and pair source of each surround key.
 Each entry is (CHAR . PROPERTIES), with the following properties:
 
