@@ -1708,7 +1708,7 @@ When STATE is nil, parse at POS. Leave point where it was."
 (defun hel-string-delimiter-bounds (thing)
   "Return the delimiter positions of a string THING, or nil.
 The result is (OPEN-BEGIN OPEN-END CLOSE-BEGIN CLOSE-END)."
-  (hel--string-delimiters-bounds thing (hel-thing-producer thing)))
+  (hel--string-delimiters-bounds (hel-thing-producer thing) thing))
 
 (cl-defgeneric hel--string-delimiters-bounds (producer thing)
   "Return the four delimiter positions of the string, or nil.

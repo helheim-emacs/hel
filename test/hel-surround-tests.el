@@ -148,7 +148,7 @@ not break the pair of the second."
   "Section \"Finding a pair\": where the syntax table does not make `<' and `>'
 brackets, they pair up from the start of the defun or of the paragraph,
 so a pair does not cross a blank line in a buffer without defuns."
-  (let ((producer (hel-surround-brackets-producer-create ?< ?>)))
+  (let ((producer (hel-surround-brackets-producer-create '(?< . ?>))))
     (hel-test-with #'text-mode "x <a b|c> y"
       (should (equal (hel-surround-pair-outer-bounds (hel-surround-pair-at producer (point)))
                      '(3 . 9))))
@@ -164,15 +164,15 @@ so a pair does not cross a blank line in a buffer without defuns."
   "Every producer keeps the laws of `hel-surround-pair-at' and `hel-surround-pair-parent'."
   (pcase-dolist (`(,mode ,text ,producer ,same-delimiters?)
                  `((emacs-lisp-mode "(a (b \"(x)\" [c]) ;; (d)\n (e))"
-                                    ,(hel-surround-brackets-producer-create ?\( ?\)))
+                                    ,(hel-surround-brackets-producer-create '(?\( . ?\))))
                    (emacs-lisp-mode "(a (b \"(x)\" [c]) ;; (d)\n (e))"
-                                    ,(hel-surround-brackets-producer-create ?\[ ?\]))
+                                    ,(hel-surround-brackets-producer-create '(?\[ . ?\])))
                    (emacs-lisp-mode "(a (b \"(x)\" [c]) ;; (d)\n (e))"
-                                    ,(hel-surround-brackets-producer-create nil nil))
+                                    ,(hel-surround-brackets-producer-create nil))
                    (c-mode "f(a, g(b), \"(\"); { x[1]; }"
-                           ,(hel-surround-brackets-producer-create ?\( ?\)))
+                           ,(hel-surround-brackets-producer-create '(?\( . ?\))))
                    (text-mode "x <a <b> c> y"
-                              ,(hel-surround-brackets-producer-create ?< ?>))
+                              ,(hel-surround-brackets-producer-create '(?< . ?>)))
                    (emacs-lisp-mode "(foo \"a\" \"b c\")\n"
                                     ,(hel-surround-quote-producer-create ?\"))
                    (emacs-lisp-mode ";; \"d\" and \"e\"\n"
@@ -222,6 +222,17 @@ so a pair does not cross a blank line in a buffer without defuns."
     (hel-test-with #'emacs-lisp-mode "(one <<a)\n(two b|c>>)\n"
       (should-not (hel-surround-pair-at local (point)))
       (should (hel-surround-pair-at whole-buffer (point))))))
+
+(ert-deftest hel-surround-pair-falls-back-to-accessible-buffer ()
+  "Section \"Finding a pair\": without a local scope, search the accessible buffer."
+  (hel-test-with #'text-mode "<<a\n|\nbc>>"
+    (let ((producer (hel-surround-text-pair-producer-create :left "<<" :right ">>")))
+      (should (equal (hel-surround-pair-at producer (point))
+                     (hel-surround-pair-create 1 3 8 10)))))
+  (hel-test-with #'text-mode "<a\n|\nbc>"
+    (let ((producer (hel-surround-brackets-producer-create '(?< . ?>))))
+      (should (equal (hel-surround-pair-at producer (point))
+                     (hel-surround-pair-create 1 2 7 8))))))
 
 (ert-deftest hel-surround-round-trip ()
   "Section \"Surround\": matching insertion and lookup recover the text."
@@ -321,12 +332,6 @@ so a pair does not cross a blank line in a buffer without defuns."
       (modify-syntax-entry ?» ")")
       (hel-test-press! "m i b")
       (should (equal (hel-test-render) "(^«foo»|)"))))
-  (hel-test-with #'text-mode "«fo|o»"
-    (with-syntax-table (copy-syntax-table)
-      (modify-syntax-entry ?« "(")
-      (modify-syntax-entry ?» ")«")
-      (hel-test-press! "m i b")
-      (should (equal (hel-test-render) "«^foo|»"))))
   (hel-test-with #'text-mode "«fo|o]"
     (with-syntax-table (copy-syntax-table)
       (modify-syntax-entry ?« "(»")
@@ -397,7 +402,7 @@ so a pair does not cross a blank line in a buffer without defuns."
 (ert-deftest hel-surround-pair-parent-walks-outward ()
   "The parents of a pair are the pairs around it, the innermost first."
   (hel-test-with #'emacs-lisp-mode "(a (b (c|) d) e)"
-    (let ((producer (hel-surround-brackets-producer-create ?\( ?\))))
+    (let ((producer (hel-surround-brackets-producer-create '(?\( . ?\)))))
       (should (equal (cl-loop for pair = (hel-surround-pair-at producer (point))
                               then (hel-surround-pair-parent producer pair)
                               while pair

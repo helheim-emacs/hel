@@ -63,14 +63,24 @@ are in Emacs syntax. See `queries/README.org`.
 
 ### Specification
 
-`docs/design/specification.org` describes structural editing, text objects
-and ranges: the rules that the code implements. Every change to that code
-updates the specification in the same step, so the two always agree.
-The specification holds rules, their reasons and the laws, a sentence or
-two each. It holds no code listings, struct definitions, lists of tests or
-private function names, because copied code drifts from the source. Tests
-cite its section names (`Section "...` in `test/`), so check them before
-renaming a section.
+`docs/design/specification.org` defines the intended behavior of structural
+editing, text objects and ranges. Record the behavior users or extensions
+should be able to rely on, and why. Do not catalogue implementation
+details or make an incidental edge case a guarantee just because the code
+can produce it or a test can exercise it. Before specifying and testing an
+exception, identify the user need or design invariant it serves. A test
+you wrote for a proposed rule is not evidence that the rule is needed.
+
+Update the specification and affected tests when intentionally changing
+the specified behavior. For a bug fix, correct the implementation; leave
+the specification and tests unchanged. If the specification itself is
+in question, explain the reason for the disputed rule and resolve the
+intended behavior separately from the bug fix.
+
+Keep each rule and its reason to a sentence or two. Do not copy code,
+struct definitions, lists of tests, or private function names. Tests cite
+section names (`Section "...` in `test/`), so check them before renaming
+a section.
 
 ### State System
 
