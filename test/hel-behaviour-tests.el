@@ -1959,7 +1959,13 @@ a bare cursor disappears."
     (hel-test-expect "sfoo RET" "a^foo| b¬foo¦")
     (hel-test-expect "d" "a| b¦")
     (hel-test-expect "u" "a^foo| b¬foo¦")
-    (hel-test-expect "U" "a| b¦")))
+    (hel-test-redisplay)
+    (should (equal (hel-test-drawn-secondary-cursors)
+                   '((9 10 hel-normal-state-secondary-cursor nil))))
+    (hel-test-expect "U" "a| b¦")
+    (hel-test-redisplay)
+    (should (equal (hel-test-drawn-secondary-cursors)
+                   '((4 4 nil hel-normal-state-secondary-cursor))))))
 
 (ert-deftest hel-behaviour-cursors-undo-restores-cursor-chars ()
   "Undo brings back the cursor character of each cursor."
@@ -1971,7 +1977,14 @@ a bare cursor disappears."
     (should (equal (hel-test-cursor-chars) '(("c" nil) ("c" nil))))
     (hel-test-press! "u")
     (should (equal (buffer-string) "abc\nabc"))
-    (should (equal (hel-test-cursor-chars) '(("b" nil) ("b" nil))))))
+    (should (equal (hel-test-cursor-chars) '(("b" nil) ("b" nil))))
+    (hel-test-redisplay)
+    (should (equal (hel-test-drawn-secondary-cursors)
+                   '((6 7 hel-normal-state-secondary-cursor nil))))
+    (hel-test-press! "U")
+    (hel-test-redisplay)
+    (should (equal (hel-test-drawn-secondary-cursors)
+                   '((5 6 hel-normal-state-secondary-cursor nil))))))
 
 (ert-deftest hel-behaviour-cursors-emacs-state-has-none ()
   "Entering Emacs state removes the secondary cursors."
@@ -2068,7 +2081,10 @@ This holds also when the command edits at a secondary cursor only."
   "One undo reverts a word typed with all cursors."
   (hel-test-with 'text-mode "|foo\nbar"
     (hel-test-expect "Cix<escape>" "¦xfoo\n|xbar")
-    (hel-test-expect "u" "¦foo\n|bar")))
+    (hel-test-expect "u" "¦foo\n|bar")
+    (hel-test-redisplay)
+    (should (equal (hel-test-drawn-secondary-cursors)
+                   '((1 2 hel-normal-state-secondary-cursor nil))))))
 
 (ert-deftest hel-behaviour-cursors-unknown-command-needs-a-choice ()
   "A command that Hel does not know asks once whether to run for all cursors.

@@ -398,7 +398,9 @@ CURSORS has the form that `hel-selections' returns."
                ;; since keeps its ID.
                (-let [(range dir line?) selection]
                  (hel-create-secondary-selection range dir line? id)))
-              ((not (equal value (hel--secondary-cursor-value cursor)))
+              ((equal value (hel--secondary-cursor-value cursor))
+               (hel--draw-secondary-cursor cursor))
+              (t
                (apply #'hel--set-secondary-selection cursor selection)))))
     ;; The main cursor goes last: the new secondary cursors copy its
     ;; variables, and `hel-select' may change them.
