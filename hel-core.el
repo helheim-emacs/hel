@@ -514,27 +514,23 @@ MODE and STATE should be symbols."
   (when hel-emacs-state
     (hel-disable-multiple-cursors-mode)))
 
-;;; Extending the selection
-
-;; The variable `hel-extend-selection' belongs to this layer.  Commands read
-;; it in their `interactive' form and pass it on as an argument.  It changes
-;; only through the change of state and through the command of the same
-;; name, as a minor mode and its variable share a name.
-
-;; v
+;; There is no Visual state on `v', but a global flag and a command to switch it.
 (hel-define-command hel-extend-selection (&optional arg)
-  "Toggle extending the selection: motions then stretch it, not replace it.
-ARG works as for a minor mode.  Interactively, toggle, or with a prefix
-argument enable when it is positive and disable otherwise.  From Lisp,
-toggle when ARG is `toggle', disable when ARG is zero or negative, and
-enable otherwise, also when ARG is nil."
+  "Toggle extending the selection.
+ARG works as for a minor mode. Interactively, toggle, or with a prefix argument
+enable when it is positive and disable otherwise. From Lisp, toggle when ARG is
+`toggle', disable when ARG is zero or negative, and enable otherwise, also when
+ARG is nil."
   :multiple-cursors t
   (interactive (list (if current-prefix-arg
                          (prefix-numeric-value current-prefix-arg)
                        'toggle)))
-  (setq hel-extend-selection (if (eq arg 'toggle)
-                                 (not hel-extend-selection)
-                               (not (and (numberp arg) (< arg 1)))))
+  (setq hel-extend-selection (pcase arg
+                               ('toggle
+                                (not hel-extend-selection))
+                               ((pred numberp)
+                                (not (< arg 1)))
+                               (_ t)))
   (unless hel-executing-command-for-secondary-cursor
     (hel-set-emacs-cursor)))
 
