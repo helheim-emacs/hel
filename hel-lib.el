@@ -468,17 +468,12 @@ with it."
 
 (defun hel--selection-from (point mark region-active?)
   "Return the Hel selection for POINT, MARK and REGION-ACTIVE?.
-Emacs selects the text from MARK to POINT. Hel keeps the same text as
-\(RANGE DIRECTION): RANGE is a (BEGIN . END) pair, and DIRECTION is the
-way from MARK to POINT: 1 forward, -1 backward.
+Emacs selects the text from MARK to POINT. Hel operates on the same
+selection as \(RANGE DIRECTION) where:
+- RANGE is a (BEGIN . END) pair;
+- DIRECTION is the way from MARK to POINT: 1 forward, -1 backward.
 
 A selection of at most one character has no direction: DIRECTION is nil.
-So every stored form of one character gives the same value.
-
-On an empty line the bare cursor and the line selection cover the same range:
-the newline. An active region over that newline is the line selection, so its
-value has a third element, the private flag, which is t: (RANGE nil t).
-Every other value leaves the flag out, so each selection has one form.
 
 Without an active region, or with an empty one, the selection is the cursor
 character, the one after POINT:
@@ -487,7 +482,12 @@ character, the one after POINT:
 
 At the end of the buffer this selection is empty.
 
-POINT and MARK are buffer positions. MARK may be nil when REGION-ACTIVE? is nil."
+POINT and MARK are buffer positions. MARK may be nil when REGION-ACTIVE? is nil.
+
+On an empty line the bare cursor and the line selection cover the same range:
+the newline. An active region over that newline is the line selection.
+To distinguish this specific case the returned list has the third private flag:
+\(RANGE nil t)."
   (cond ((and region-active? (< 1 (abs (- point mark))))
          (if (< point mark)
              (list (cons point mark) -1)
@@ -623,7 +623,7 @@ line selection covers the same range, the newline, but the user sees a
 selected line, so it is not a bare cursor.  The private flag of the
 selection tells the two apart.  SELECTION has the form that
 `hel-selection' returns, and is the selection by default."
-  (-let [(range _ line?) selection]
+  (-let [(range _dir line?) selection]
     (and (not line?)
          (<= (hel-range-length range) 1))))
 
@@ -637,15 +637,15 @@ holds its newline character:
    |
 
 On an empty line the bare cursor and the line selection cover the same
-range: the newline.  Only the line selection is whole lines there,
-because the user sees a selected line, and with the bare cursor only
-the cursor.  The private flag of the selection tells the two apart.
+range: the newline. Only the line selection is whole lines there, because
+the user sees a selected line, and with the bare cursor only the cursor.
+The private flag of the selection tells the two apart.
 
-SELECTION has the form that `hel-selection' returns, and is the
-selection by default."
-  (-let [((begin . end)) selection]
-    (and (not (hel-bare-cursor-p selection))
-         (save-excursion
+SELECTION has the form that `hel-selection' returns, and is the selection
+by default."
+  (and (not (hel-bare-cursor-p selection))
+       (save-excursion
+         (-let [(begin . end) (hel-selection-bounds selection)]
            (and (progn (goto-char begin) (bolp))
                 (progn (goto-char end) (bolp)))))))
 

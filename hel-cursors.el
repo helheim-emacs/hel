@@ -151,9 +151,8 @@ When it is the last one, turn off `hel-multiple-cursors-mode'."
   (hel--free-cursor cursor))
 
 (defun hel--delete-secondary-region (cursor)
-  "Delete the drawing of the region of the secondary CURSOR."
-  (-some-> (overlay-get cursor 'secondary-region)
-    (delete-overlay)))
+  "Delete the region overlay of the secondary CURSOR."
+  (-some-> (overlay-get cursor 'secondary-region) (delete-overlay)))
 
 (defun hel--save-cursor (overlay)
   "Copy the state of the cursor in Emacs into OVERLAY.
@@ -601,8 +600,8 @@ is its face."
 whether motions extend the selection.  The colour belongs to the frame,
 so only the buffer of the selected window sets it, and only when Hel is
 on in that buffer."
-  (when (and (eq (window-buffer) (current-buffer))
-             hel-local-mode)
+  (when (and hel-local-mode
+             (eq (window-buffer) (current-buffer)))
     (-let [(&plist :cursor-type type :color face) (hel--cursor-look 'main)]
       (setq cursor-type type)
       (when face
@@ -694,7 +693,7 @@ a cell of one space. See `hel--char-hidden-p'."
       (setq pos (next-char-property-change pos)))
     pos))
 
-(defun hel--paint-region (overlay range)
+(defun hel--paint-region-overlay (overlay range)
   "Make OVERLAY paint RANGE as the region, and return OVERLAY.
 The line selection of an empty line covers only the newline, so there the
 face extends to the edge of the window, and the user sees a selected line.
@@ -731,13 +730,11 @@ Each window has its own overlay in the buffer that it shows. A deleted
 window cannot delete its overlay, so `hel--delete-dead-main-cursor-overlays'
 deletes the overlays of the windows that are not live.")
 
-(defvar hel--main-line-overlay nil
+(defvar hel--main-empty-line-selection-overlay nil
   "The overlay that paints the line selection of an empty line.
-On an empty line the line selection covers only the newline, and the
-region that Emacs draws there looks like a bare cursor.  This overlay
-paints the line to the edge of the window, so the user sees a selected
-line.  It lives in the selected window, and `hel--draw-main-line-overlay'
-moves it or deletes it.")
+On an empty line the line selection covers only the newline, and the region that
+Emacs draws there looks like a bare cursor. This overlay paints the line to the
+edge of the window, so the user sees a selected line.")
 
 (defun hel--draw-main-cursor (windows)
   "Draw the main cursor in each of WINDOWS.
@@ -765,63 +762,53 @@ no overlay of the main cursor.
 The selected window also paints the line selection of an empty line, see
 `hel--draw-main-line-overlay'."
   (with-current-buffer (window-buffer window)
-    (let* ((overlay (alist-get window hel--main-cursor-overlays))
-           (selected? (eq window (selected-window)))
-           (selection-visible? (or selected?
-                                   (and highlight-nonselected-windows
-                                        (eq window hel--selection-owner))))
-           (selection (and hel-local-mode
-                           (hel--selection-from (window-point window)
-                                                (mark t)
-                                                (and selection-visible?
-                                                     (region-active-p)))))
-           (look (and selection
-                      (or selected? cursor-in-non-selected-windows)
-                      (hel--cursor-look
-                       (if (and selected? (frame-focus-state (window-frame window)))
-                           'main
-                         'other)
-                       (hel-bare-cursor-p selection)))))
-      (if (null (plist-get look :shape))
-          (-some-> overlay (delete-overlay))
-        (unless overlay
-          (setq overlay (-doto (make-overlay 1 1)
-                          (overlay-put 'type 'main-cursor)
-                          (overlay-put 'window window)))
-          (push (cons window overlay) hel--main-cursor-overlays))
-        ;; Over a visible selection the box lies above the region of Emacs,
-        ;; which has (nil . 100), and the bracket that `show-paren-mode'
-        ;; highlights, which has `show-paren-priority', 1000 by default. In
-        ;; another window without a visible selection it lies under every
-        ;; highlight with a priority, such as the matches that Consult previews
-        ;; there from the minibuffer.
-        (overlay-put overlay 'priority (if selection-visible? 1001 0))
-        (hel--paint-cursor overlay look selection))
-      (when selected?
-        (if selection
-            (hel--draw-main-line-overlay window selection)
-          (-some-> hel--main-line-overlay (delete-overlay)))))))
-
-(defun hel--draw-main-line-overlay (window selection)
-  "Paint the line selection of an empty line in WINDOW, or delete the paint.
-In Normal state, when SELECTION is the line selection of an empty line,
-`hel--main-line-overlay' paints that line with the face of the region to the
-edge of WINDOW, so the user sees a selected line. A bare cursor on an empty line
-covers the same newline, but it is a cursor, not a selected line, so it gets no
-paint. In every other case the function deletes the paint. The paint shows only
-in WINDOW, because the selection belongs to the selected window. SELECTION is
-\((BEGIN . END) DIRECTION), as `hel-selection' returns it."
-  (let* ((range (hel-selection-bounds selection))
-         (empty-line? (and hel-normal-state
-                           (hel--empty-line-range-p range)
-                           (not (hel-bare-cursor-p selection)))))
-    (if (not empty-line?)
-        (-some-> hel--main-line-overlay (delete-overlay))
+    (if (not hel-local-mode)
+        (progn
+          (-some-> (alist-get window hel--main-cursor-overlays) (delete-overlay))
+          (-some-> hel--main-empty-line-selection-overlay (delete-overlay)))
       ;; else
-      (setq hel--main-line-overlay
-            (hel--paint-region (or hel--main-line-overlay (make-overlay 1 1))
-                               range))
-      (overlay-put hel--main-line-overlay 'window window))))
+      (let* ((frame-selected? (frame-focus-state (window-frame window)))
+             (window-selected? (eq window (selected-window)))
+             (selection-visible? (or window-selected?
+                                     (and highlight-nonselected-windows
+                                          (eq window hel--selection-owner))))
+             (selection (hel--selection-from (window-point window)
+                                             (mark t)
+                                             (and selection-visible?
+                                                  (region-active-p))))
+             (look (if (or window-selected? cursor-in-non-selected-windows)
+                       (hel--cursor-look (if (and frame-selected? window-selected?)
+                                             'main
+                                           'other)
+                                         (hel-bare-cursor-p selection))))
+             (overlay (alist-get window hel--main-cursor-overlays)))
+        (if (null (plist-get look :shape))
+            (-some-> overlay (delete-overlay))
+          (unless overlay
+            (setf (alist-get window hel--main-cursor-overlays)
+                  (setq overlay (-doto (make-overlay 1 1)
+                                  (overlay-put 'type 'main-cursor)
+                                  (overlay-put 'window window)))))
+          ;; Over a visible selection the box lies above the region of Emacs,
+          ;; which has (nil . 100), and the bracket that `show-paren-mode'
+          ;; highlights, which has `show-paren-priority', 1000 by default.
+          ;; In another window without a visible selection it lies under every
+          ;; highlight with a priority, such as the matches that Consult
+          ;; previews there from the minibuffer.
+          (overlay-put overlay 'priority (if selection-visible? 1001 0))
+          (hel--paint-cursor overlay look selection))
+        (when window-selected?
+          ;; Paint the line selection over an empty line.
+          (cl-symbol-macrolet ((overlay hel--main-empty-line-selection-overlay))
+            (let ((range (hel-selection-bounds selection)))
+              (if (and hel-normal-state
+                       (hel--empty-line-range-p range)
+                       (hel-line-selection-p selection))
+                  (setq overlay (-doto (or overlay (make-overlay 1 1))
+                                  (overlay-put 'window window)
+                                  (hel--paint-region-overlay range)))
+                ;; else
+                (-some-> overlay (delete-overlay))))))))))
 
 (defun hel--delete-dead-main-cursor-overlays ()
   "Delete the overlays of the main cursor whose windows are deleted.
@@ -837,7 +824,7 @@ Emacs runs this function when a window is added or deleted."
 (defun hel--delete-all-main-cursor-overlays ()
   "Delete the overlay of the main cursor in every window.
 Delete also the paint of the line selection of an empty line."
-  (-some-> hel--main-line-overlay (delete-overlay))
+  (-some-> hel--main-empty-line-selection-overlay (delete-overlay))
   (->> hel--main-cursor-overlays
        (-map #'cdr)
        (mapc #'delete-overlay))
@@ -869,14 +856,11 @@ face extends to the edge of the window, and the user sees a selected line."
         (mark  (hel--secondary-cursor-mark cursor)))
     (if (and (overlay-get cursor 'mark-active)
              (/= point mark))
-        (overlay-put cursor 'secondary-region
-                     (hel--paint-region
-                      (or (overlay-get cursor 'secondary-region)
-                          (-doto (make-overlay 1 1 nil nil t)
-                            ;; No code reads the type.  It finds a region
-                            ;; overlay that a bug has left without its cursor.
-                            (overlay-put 'type 'secondary-region)))
-                      (hel-range point mark)))
+        (let ((ov (or (overlay-get cursor 'secondary-region)
+                      (overlay-put cursor 'secondary-region
+                                   (-doto (make-overlay point mark nil nil t)
+                                     (overlay-put 'type 'secondary-region))))))
+          (hel--paint-region-overlay ov (hel-range point mark)))
       ;; else
       (hel--delete-secondary-region cursor))))
 
