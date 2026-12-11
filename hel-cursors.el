@@ -769,6 +769,7 @@ The selected window also paints the line selection of an empty line, see
                             (selected? (hel-selection))
                             (t (hel--selection-from (window-point window) nil nil))))
            (look (and selection
+                      (or selected? cursor-in-non-selected-windows)
                       (hel--cursor-look
                        (if (and selected? (frame-focus-state (window-frame window)))
                            'main

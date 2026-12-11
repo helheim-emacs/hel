@@ -437,8 +437,9 @@ when the user enters a regexp, and nil when the user cancels."
       ;; main
       (deactivate-mark)
       (if-let* ((input (condition-case nil
-                           (minibuffer-with-setup-hook #'start
-                             (hel-read-regexp prompt))
+                           (let ((cursor-in-non-selected-windows nil))
+                             (minibuffer-with-setup-hook #'start
+                               (hel-read-regexp prompt)))
                          (t nil)))
                 ((stringp input))
                 ((not (string-empty-p input))))

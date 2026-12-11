@@ -199,6 +199,43 @@ The session searches from POS in DIRECTION over its cached vector."
 
 ;;; hel-search
 
+(ert-deftest hel-search-prompt-hides-buffer-cursor ()
+  "Both search prompts hide the buffer cursor and restore it on exit."
+  (-each '(hel-search-forward hel-search-backward)
+    (lambda (command)
+      (-each '("foo" "" quit)
+        (lambda (input)
+          (hel-test-with #'fundamental-mode "foo |bar foo"
+            (let ((window (selected-window))
+                  (other (split-window))
+                  (cursor-in-non-selected-windows t)
+                  cursor-hidden?)
+              (unwind-protect
+                  (cl-letf (((symbol-function 'hel-read-regexp)
+                             (lambda (_prompt)
+                               (with-selected-window other
+                                 (hel--draw-main-cursor-in-window window)
+                                 (setq cursor-hidden?
+                                       (and (not cursor-in-non-selected-windows)
+                                            (not (hel-test-drawn-cursor-char window)))))
+                               (if (eq input 'quit)
+                                   (signal 'quit nil)
+                                 input))))
+                    (hel-test-redisplay)
+                    (should (hel-test-drawn-cursor-char window))
+                    (funcall command)
+                    (should cursor-hidden?)
+                    (should cursor-in-non-selected-windows)
+                    (hel-test-redisplay)
+                    (should (hel-test-drawn-cursor-char window))
+                    (with-selected-window other
+                      (hel--draw-main-cursor-in-window window)
+                      (should (hel-test-drawn-cursor-char window)))
+                    (when (equal input "foo")
+                      (should (equal (hel-test-selection) "foo"))))
+                (hel-search-stop)
+                (delete-window other)))))))))
+
 (ert-deftest hel-search-group-visibility ()
   "The bounds that `hel-match' returns decide visibility, not the whole match."
   (hel-test-with #'fundamental-mode "xfoo yfoo|"
