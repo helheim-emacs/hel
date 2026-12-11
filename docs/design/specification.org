@@ -295,6 +295,11 @@ moving.
   cursors, because a search inside one character makes little sense: when
   every selection is a bare cursor =s= does nothing, and otherwise the
   matches replace all cursors.
+- Interactive search previews the match as the main selection, in the same
+  forward direction as the accepted match, so the cursor and the highlighted
+  text agree. Preview updates do not run mark hooks or replace the primary
+  selection, and cancellation or an empty submission restores the starting
+  selection, so temporary matches are not committed.
 - The search session is an object, a ~cl-defstruct~ that owns a timer,
   overlays and a buffer. The scans that it runs are algorithms over
   positions outside it: ~hel-matches-in-range~ collects the visible
@@ -388,15 +393,15 @@ a command does.
   The background of the main cursor is the cursor color of the theme, and
   its character takes the background of the default face, as under the
   box cursor of Emacs, so the character stays readable on a dark cursor
-  in a light theme and on a bright cursor in a dark theme. Every window
-  that shows a buffer in Normal state draws a box: the selected window over the head character of the selection,
-  another window over the character after its own point, with a dimmer
-  face. The selected window of a frame without focus draws the dimmer box
-  too, as Emacs draws a hollow cursor there. That dimmer box lies under the highlights of other packages, so
-  the matches that Consult previews from the minibuffer stay fully
-  visible; the box in the selected window lies above them. A window that
-  is not selected keeps no selection of its own, but its point is enough
-  for a bare cursor. A box over trailing whitespace is a display string of
+  in a light theme and on a bright cursor in a dark theme. The selected window
+  draws its box over the head character of the selection. When region
+  highlighting is enabled in non-selected windows, the window that owns the
+  selection also keeps its box over the head and above highlights, so a
+  minibuffer preview keeps the cursor on the selected text. Other windows draw a
+  dimmer box over the character after their own point, below highlights, so the
+  matches that Consult previews stay fully visible. The selected window of a
+  frame without focus draws the dimmer box too, as Emacs draws a hollow cursor
+  there. A box over trailing whitespace is a display string of
   its character, because the face of ~show-trailing-whitespace~ replaces
   every face of buffer text and leaves the text of a display string alone.
   A cursor is always visible. A hidden character has no cell in the text

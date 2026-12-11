@@ -756,18 +756,25 @@ In the selected window of a frame with focus, the overlay of WINDOW draws the
 shape that `hel--cursor-look' gives the role `main'. In every other window, and
 in the selected window of a frame without focus, it draws the shape of the role
 `other', with the face `hel-other-window-cursor', like the hollow cursor that
-Emacs draws there. A window that is not selected has its own point and no
-region, so its box covers the character at its point. When the look has no
-shape, or Hel is off in the buffer, WINDOW has no overlay of the main cursor.
+Emacs draws there. The window that owns the buffer's selection keeps its box
+over the head character while its region is visible, even when another window
+is selected. Otherwise a non-selected window's box covers the character at its
+own point. When the look has no shape, or Hel is off in the buffer, WINDOW has
+no overlay of the main cursor.
 
 The selected window also paints the line selection of an empty line, see
 `hel--draw-main-line-overlay'."
   (with-current-buffer (window-buffer window)
     (let* ((overlay (alist-get window hel--main-cursor-overlays))
            (selected? (eq window (selected-window)))
-           (selection (cond ((not hel-local-mode) nil)
-                            (selected? (hel-selection))
-                            (t (hel--selection-from (window-point window) nil nil))))
+           (selection-visible? (or selected?
+                                   (and highlight-nonselected-windows
+                                        (eq window hel--selection-owner))))
+           (selection (and hel-local-mode
+                           (hel--selection-from (window-point window)
+                                                (mark t)
+                                                (and selection-visible?
+                                                     (region-active-p)))))
            (look (and selection
                       (or selected? cursor-in-non-selected-windows)
                       (hel--cursor-look
@@ -782,12 +789,13 @@ The selected window also paints the line selection of an empty line, see
                           (overlay-put 'type 'main-cursor)
                           (overlay-put 'window window)))
           (push (cons window overlay) hel--main-cursor-overlays))
-        ;; In the selected window the box lies above the region of Emacs, which
-        ;; has (nil . 100), and the bracket that `show-paren-mode' highlights,
-        ;; which has `show-paren-priority', 1000 by default. In another window
-        ;; it lies under every highlight with a priority, such as the matches
-        ;; that Consult previews there from the minibuffer.
-        (overlay-put overlay 'priority (if selected? 1001 0))
+        ;; Over a visible selection the box lies above the region of Emacs,
+        ;; which has (nil . 100), and the bracket that `show-paren-mode'
+        ;; highlights, which has `show-paren-priority', 1000 by default. In
+        ;; another window without a visible selection it lies under every
+        ;; highlight with a priority, such as the matches that Consult previews
+        ;; there from the minibuffer.
+        (overlay-put overlay 'priority (if selection-visible? 1001 0))
         (hel--paint-cursor overlay look selection))
       (when selected?
         (if selection

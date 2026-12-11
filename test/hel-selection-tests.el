@@ -554,6 +554,29 @@ box stays over the head character of the selection."
     (should (equal (hel-test-drawn-cursor-char)
                    '(3 4 hel-normal-state-main-cursor nil)))))
 
+(ert-deftest hel-cursor-box-follows-visible-selection-owner ()
+  "The selection owner's box covers its head while its region is visible."
+  (hel-test-with #'fundamental-mode "a^bc|d"
+    (let ((window (selected-window))
+          (other (split-window)))
+      (hel--switch-selection-owner)
+      (set-window-point other 1)
+      (-each '(1 -1)
+        (lambda (dir)
+          (hel-select '(2 . 4) dir)
+          (with-selected-window other
+            (let ((highlight-nonselected-windows t))
+              (hel-test-redisplay)
+              (should (= (car (hel-test-drawn-cursor-char window))
+                         (if (< dir 0) 2 3)))
+              (should (= (overlay-get (alist-get window hel--main-cursor-overlays)
+                                     'priority)
+                         1001)))
+            (let ((highlight-nonselected-windows nil))
+              (hel-test-redisplay)
+              (should (= (car (hel-test-drawn-cursor-char window))
+                         (window-point window))))))))))
+
 (ert-deftest hel-cursor-box-in-another-window-under-highlights ()
   "In another window the box lies under a highlight with a priority, as
 the match that Consult previews there with priority 2.  In the selected
