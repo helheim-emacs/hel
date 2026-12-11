@@ -2156,6 +2156,40 @@ In this test the question is the guard of the test setup, which fails on it."
   ;; A new search replaces the selection.
   ("^foo| bar" "/bar RET" "foo ^bar|"))
 
+(ert-deftest hel-behaviour-search-preview-in-minibuffer ()
+  "The search preview keeps its selected text and cursor in the source window."
+  (skip-unless (not noninteractive))
+  (hel-test-with #'fundamental-mode "|foo bar"
+    (let* ((window (selected-window))
+           (buffer (current-buffer))
+           preview exit-timer watchdog
+           (minibuffer-setup-hook
+            (list (lambda ()
+                    (insert "bar")
+                    (with-current-buffer buffer
+                      (hel-test-redisplay)
+                      (setq preview
+                            (list (hel-selection)
+                                  (hel-test-drawn-cursor-char window)
+                                  highlight-nonselected-windows)))
+                    (setq exit-timer (run-at-time 0 nil #'exit-minibuffer))))))
+      (hel--switch-selection-owner)
+      (unwind-protect
+          ;; Run the preview immediately: startup has not necessarily entered
+          ;; an idle period when this display test opens its minibuffer.
+          (cl-letf (((symbol-function 'run-with-idle-timer)
+                     (lambda (_seconds _repeat function &rest args)
+                       (apply function args)
+                       nil)))
+            (setq watchdog (run-at-time 2 nil #'abort-recursive-edit))
+            (hel-search-forward)
+            (should (equal preview
+                           '(((5 . 8) 1) (7 8 hel-other-window-cursor nil) t)))
+            (should (equal (hel-selection) '((5 . 8) 1))))
+        (-some-> exit-timer (cancel-timer))
+        (-some-> watchdog (cancel-timer))
+        (hel-search-stop)))))
+
 (hel-test-table search-next
   ("|a a a a" "/a RET n" "a |a a a")
   ("|a a a a" "/a RET nn" "a a |a a")
