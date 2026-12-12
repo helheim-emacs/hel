@@ -566,6 +566,32 @@ bare cursor on that character: the two are the same selection."
   ("fo|o bar" "v l gl" "fo^o bar|")
   ("foo b|ar" "v h gh" "|foo ba^r"))
 
+(hel-test-table motion-line-singletons
+  ;; A complete one-char word or punctuation step stays in the selection.
+  ("|A preview selection." "gl" "^A preview selection.|")
+  ("A preview selection|." "gh" "|A preview selection.^")
+  ("A preview selection|." "gs" "|A preview selection.^")
+  ("foo |a bar" "gl" "foo ^a bar|")
+  ("foo |a bar" "gh" "|foo a^ bar")
+  ("foo|, bar" "gl" "foo^, bar|")
+  ("foo|, bar" "gh" "|foo,^ bar")
+  ("foo|. bar" "gl" "foo^. bar|")
+  ("foo|. bar" "gh" "|foo.^ bar")
+  ("foo| bar" "gl" "foo^ bar|")
+  ("foo| bar" "gh" "|foo ^bar")
+  ;; The same head character gives the same result with a selection.
+  ("^A| preview selection." "gl" "^A preview selection.|")
+  ("foo^,| bar" "gh" "|foo,^ bar")
+  ;; Extending still preserves the original anchor.
+  ("foo |a bar" "v gl" "foo ^a bar|")
+  ("foo |a bar" "v gh" "|foo a^ bar"))
+
+(hel-test-table motion-line-head
+  ;; Point after a selected newline belongs to a different line than the head.
+  ("^abc\n|  def" "gh" "|abc\n^  def")
+  ("^  abc\n|  def" "gs" "  |abc\n^  def")
+  ("^abc\n|  def" "gl" "abc|\n  def"))
+
 (hel-test-table motion-buffer-ends
   ("a\nb|\nc" "gg" "|a\nb\nc")
   ("a\nb|\nc" "ge" "a\nb\nc|")

@@ -232,10 +232,12 @@ moving.
   selection takes the head character in, unless a word or a gap ends right
   past it on the way, see
   [[*Moving to the edge of an object][Moving to the edge of an object]]:
-  =gh= on the =a= of =bar= selects =ba= with the text before it, and =gl= on its =r= selects the text after it. A
-  selection that would be empty keeps the head character. The two kinds
-  differ when extending: a motion to a character keeps the anchor
-  character, see below.
+  =gh= on the =a= of =bar= selects =ba= with the text before it, and =gl=
+  on its =r= selects the text after it. A selection that would be empty keeps the
+  head character. The line-edge motions =gh=, =gs= and =gl= also keep a character
+  that is a complete word or gap by itself: there is no rest of that word or gap
+  to leave it with. The two kinds differ when extending: a motion to a character
+  keeps the anchor character, see below.
 - Emacs commands that read the text before point, such as
   =eval-last-sexp= and =pp-eval-last-sexp=, are written for a bar between
   characters. In Normal state they see point at the end of the selection,

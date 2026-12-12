@@ -769,12 +769,15 @@ field widgets (like `Custom-mode' or `notmuch-hello-mode')."
   :multiple-cursors t
   :merge-selections t
   (interactive (list hel-extend-selection))
-  (hel--select-to-line-pos (lambda (pos)
-                             (save-excursion
-                               (goto-char pos)
-                               (widget-end-of-line)
-                               (point)))
-                           extend))
+  (let* ((from (hel-selection-head (hel-selection)))
+         (to (save-excursion
+               (goto-char from)
+               (widget-end-of-line)
+               (point)))
+         (dir (if (< from to) 1 -1))
+         (start (let ((start (hel-motion-start from dir)))
+                  (if (/= start to) start from))))
+    (hel-move-to-pos start to extend)))
 
 ;;;; Xref
 

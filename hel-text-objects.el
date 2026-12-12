@@ -1925,6 +1925,25 @@ parenthesis cannot be found. Each argument keeps OPEN as its parent."
 (put 'entry 'hel-thing-owns-header-comment t)
 (put 'entry 'hel-thing-sources (list #'hel-treesit-source))
 
+;;; Utilities
+
+(defun hel-motion-start (from dir)
+  "Return the starting boundary for a motion from FROM in direction DIR.
+Include the character at FROM unless a word or gap ends immediately past
+it in DIR and continues behind it. In that case, return the boundary past
+the character, leaving it with its word or gap. A character that is a whole
+word or gap stays in the motion because there is no rest to leave it with.
+
+FROM is a character position in the current buffer, or its accessible end.
+DIR is 1 for forward and -1 for backward."
+  (-let ((word-producer (hel-find-thing-producer 'word from))
+         ((near . far) (hel-char-range from)))
+    (when (< dir 0) (cl-rotatef far near))
+    (if (and (hel--thing-motion-stop-at-p 'word word-producer far dir)
+             (not (hel--thing-motion-stop-at-p 'word word-producer near (- dir))))
+        far
+      near)))
+
 ;;; .
 (provide 'hel-text-objects)
 ;;; hel-text-objects.el ends here
