@@ -258,7 +258,12 @@ Use visual line when `visual-line-mode' is active."
   :merge-selections t
   (declare (interactive-only hel-beginning-of-line-command))
   (interactive (list hel-extend-selection))
-  (hel--select-to-line-pos #'hel-line-begin extend))
+  (let* ((from (hel-selection-head))
+         (to (hel-line-begin from))
+         (dir (if (< from to) 1 -1))
+         (start (let ((start (hel-motion-start from dir)))
+                  (if (/= start to) start from))))
+    (hel-move-to-pos start to extend)))
 
 ;; gs
 (hel-define-command hel-first-non-blank (&optional extend)
@@ -267,13 +272,16 @@ Use visual line when `visual-line-mode' is active."
   :multiple-cursors t
   :merge-selections t
   (interactive (list hel-extend-selection))
-  (hel--select-to-line-pos (lambda (pos)
-                             (save-excursion
-                               (goto-char (hel-line-begin pos))
-                               (hel-skip-blanks 1)
-                               (backward-prefix-chars)
-                               (point)))
-                           extend))
+  (let* ((from (hel-selection-head))
+         (to (save-excursion
+               (goto-char (hel-line-begin from))
+               (hel-skip-blanks 1)
+               (backward-prefix-chars)
+               (point)))
+         (dir (if (< from to) 1 -1))
+         (start (let ((start (hel-motion-start from dir)))
+                  (if (/= start to) start from))))
+    (hel-move-to-pos start to extend)))
 
 ;; gl
 (hel-define-command hel-end-of-line-command (&optional extend)
@@ -283,37 +291,17 @@ Use visual line when `visual-line-mode' is active."
   :merge-selections t
   (declare (interactive-only hel-end-of-line-command))
   (interactive (list hel-extend-selection))
-  (let ((end (hel--select-to-line-pos #'hel-line-end extend)))
-    ;; "Stick" cursor to the end of line after moving to it. Vertical motions
-    ;; right after "gl" will place point at the end of each line. A selection
-    ;; of one character leaves point before its character, so the test is on
-    ;; END and not on point.
+  (let* ((from (hel-selection-head (hel-selection)))
+         (to (hel-line-end from))
+         (dir (if (< from to) 1 -1))
+         (start (let ((start (hel-motion-start from dir)))
+                  (if (/= start to) start from))))
+    (hel-move-to-pos start to extend)
+    ;; "Stick" cursor to the end of line after moving to it.
     (when (and (not visual-line-mode)
-               (save-excursion (goto-char end) (eolp)))
+               (save-excursion (goto-char to) (eolp)))
       (setq temporary-goal-column most-positive-fixnum
             this-command 'next-line))))
-
-(defun hel--select-to-line-pos (target-fun extend)
-  "Select from the head character of the selection to a place on its line.
-TARGET-FUN is a function that takes the position of the head character and
-returns the place. The selection takes the head character in, because the cursor
-stands on it, unless a word ends right past it on the way to the place: then
-the character stays with its word and the selection starts past it. A selection
-that would be empty keeps the head character, so the cursor does not leave it.
-With EXTEND, extend the selection as `hel-move-to-pos' does. Return the place."
-  (-let* ((head (hel-selection-head (hel-selection)))
-          (to   (funcall target-fun head))
-          (dir  (if (< head to) 1 -1))
-          ((begin . end) (hel-char-range head))
-          (near (if (< 0 dir) begin end))
-          (far  (if (< 0 dir) end begin))
-          (from (if (and (/= far to)
-                         (hel--thing-motion-stop-at-p
-                          'word (hel-find-thing-producer 'word head) far dir))
-                    far
-                  near)))
-    (hel-move-to-pos from to extend)
-    to))
 
 ;; mm
 (hel-define-command hel-jump-to-match-item (&optional extend)
