@@ -497,11 +497,30 @@ to the chosen one."
   (interactive "p")
   (hel-avy-next-line (- direction)))
 
+;;; Repeat
+
+(hel-define-command hel-repeat-edit (count)
+  "Repeat the last edit COUNT times on the current selections.
+An Insert edit repeats its entry operation with the final text from the
+main cursor.  Each repetition is one undo step."
+  :multiple-cursors nil
+  (interactive "p")
+  (hel--repeat 'edit count))
+
+(hel-define-command hel-repeat-selection (count)
+  "Repeat the last compound selection COUNT times.
+Text objects and their edge motions have their own history, independent
+of edits and ordinary word motions."
+  :multiple-cursors nil
+  (interactive "p")
+  (hel--repeat 'selection count))
+
 ;;; Changes
 
 ;; i
 (hel-define-command hel-insert ()
   "Switch to Insert state at the beginning of the selection."
+  :repeat edit
   :multiple-cursors nil
   (interactive "*")
   (setq hel--selections-before-insert (hel-selections))
@@ -514,6 +533,7 @@ to the chosen one."
   "Switch to Insert state at the end of the selection.
 When the selection ends with a newline, point goes before it, so the
 typing stays on the last line of the selection."
+  :repeat edit
   :multiple-cursors nil
   (interactive "*")
   (setq hel--selections-before-insert (hel-selections))
@@ -528,6 +548,7 @@ typing stays on the last line of the selection."
 ;; I
 (hel-define-command hel-insert-line ()
   "Switch to insert state at beginning of current line."
+  :repeat edit
   :multiple-cursors nil
   (interactive "*")
   (hel--insert-or-append-on-line -1))
@@ -535,6 +556,7 @@ typing stays on the last line of the selection."
 ;; A
 (hel-define-command hel-append-line ()
   "Switch to Insert state at the end of the current line."
+  :repeat edit
   :multiple-cursors nil
   (interactive "*")
   (hel--insert-or-append-on-line 1))
@@ -566,6 +588,7 @@ depending on DIRECTION."
 ;; o
 (hel-define-command hel-open-below ()
   "Open new line below selection."
+  :repeat edit
   :multiple-cursors nil
   (interactive "*")
   (hel-with-each-cursor
@@ -580,6 +603,7 @@ depending on DIRECTION."
 ;; O
 (hel-define-command hel-open-above ()
   "Open new line above selection."
+  :repeat edit
   :multiple-cursors nil
   (interactive "*")
   (hel-with-each-cursor
@@ -620,6 +644,7 @@ The character of a bare cursor stays out of the `kill-ring', where
 a single character only clutters it.  A selection of
 whole lines leaves an empty line, indented by the rules of the mode, and
 so does a bare cursor on an empty line."
+  :repeat edit
   :multiple-cursors nil
   (interactive "*")
   (hel-with-each-cursor
@@ -655,6 +680,7 @@ so does a bare cursor on an empty line."
 The cursor stays in place, on the character after the deleted text, as
 in Helix and Vim.  A bare cursor is the exception for the `kill-ring':
 its character stays out of it, where a single character only clutters it."
+  :repeat edit
   :multiple-cursors t
   :merge-selections t
   (interactive "*")
@@ -816,6 +842,7 @@ With \\[universal-argument] paste the last coppied multiple selections from the
   "Replace each character of the selection with one read from the keyboard.
 Newlines stay as they are, so a selection of only newlines reads no
 character, and neither does an empty selection at the end of the buffer."
+  :repeat edit
   :multiple-cursors t
   (interactive "*")
   (-let [(begin . end) (hel-selection-bounds)]
@@ -846,6 +873,7 @@ is."
 ;; J
 (hel-define-command hel-join-line ()
   "Join the selected lines."
+  :repeat edit
   :multiple-cursors t
   (interactive "*")
   (hel-save-selection
@@ -892,6 +920,7 @@ is."
 ;; ~
 (hel-define-command hel-invert-case ()
   "Invert the case of the characters in the selection."
+  :repeat edit
   :multiple-cursors t
   (interactive "*")
   ;; Inverting the case keeps the length of the text, so point and the
@@ -906,6 +935,7 @@ is."
 ;; ` or gu
 (hel-define-command hel-downcase ()
   "Convert the text in the selection to lower case."
+  :repeat edit
   :multiple-cursors t
   (interactive "*")
   (let ((deactivate-mark nil))
@@ -915,6 +945,7 @@ is."
 ;; M-` or gU
 (hel-define-command hel-upcase ()
   "Convert the text in the selection to upper case."
+  :repeat edit
   :multiple-cursors t
   (interactive "*")
   (let ((deactivate-mark nil))
@@ -1402,6 +1433,7 @@ Return the text that was there."
 (hel-define-command hel-mark-word (count)
   "Select the word at the cursor, or COUNT words.
 A repeated call adds COUNT more words."
+  :repeat selection
   :multiple-cursors t
   :merge-selections t
   (interactive "p")
@@ -1412,6 +1444,7 @@ A repeated call adds COUNT more words."
   "Select the word at the cursor with the blanks after it.
 On the last word of a line, take the blanks before it. With COUNT,
 select COUNT words."
+  :repeat selection
   :multiple-cursors t
   :merge-selections t
   (interactive "p")
@@ -1421,6 +1454,7 @@ select COUNT words."
 (hel-define-command hel-mark-WORD (count)
   "Select the WORD at the cursor, or COUNT WORDs.
 A repeated call adds COUNT more WORDs."
+  :repeat selection
   :multiple-cursors t
   :merge-selections t
   (interactive "p")
@@ -1430,6 +1464,7 @@ A repeated call adds COUNT more WORDs."
 (hel-define-command hel-mark-around-WORD (count)
   "Select the WORD at the cursor with the blanks after it.
 With COUNT, select COUNT WORDs."
+  :repeat selection
   :multiple-cursors t
   :merge-selections t
   (interactive "p")
@@ -1439,6 +1474,7 @@ With COUNT, select COUNT WORDs."
 (hel-define-command hel-mark-sentence (count)
   "Select the sentence at the cursor, or COUNT sentences.
 The sentences stay inside the paragraph of the first one."
+  :repeat selection
   :multiple-cursors t
   :merge-selections t
   (interactive "p")
@@ -1449,6 +1485,7 @@ The sentences stay inside the paragraph of the first one."
   "Select the sentence at the cursor with the whitespace after it.
 On the last sentence of a paragraph, take the whitespace before it. With
 COUNT, select COUNT sentences."
+  :repeat selection
   :multiple-cursors t
   :merge-selections t
   (interactive "p")
@@ -1459,6 +1496,7 @@ COUNT, select COUNT sentences."
   "Select from the cursor to the end of the sentence under the cursor.
 When point is already there, select the whole next sentence. With COUNT,
 go on to the end of the COUNT-th sentence."
+  :repeat selection
   :multiple-cursors t
   :merge-selections t
   (interactive (list (prefix-numeric-value current-prefix-arg)
@@ -1470,6 +1508,7 @@ go on to the end of the COUNT-th sentence."
   "Select from the cursor to the start of the sentence under the cursor.
 When point is already there, select the whole previous sentence. With
 COUNT, go on to the start of the COUNT-th sentence."
+  :repeat selection
   :multiple-cursors t
   :merge-selections t
   (interactive (list (prefix-numeric-value current-prefix-arg)
@@ -1480,6 +1519,7 @@ COUNT, go on to the start of the COUNT-th sentence."
 (hel-define-command hel-mark-paragraph (count)
   "Select the paragraph at the cursor, or COUNT paragraphs.
 A paragraph covers whole lines."
+  :repeat selection
   :multiple-cursors t
   :merge-selections t
   (interactive "p")
@@ -1490,6 +1530,7 @@ A paragraph covers whole lines."
   "Select the paragraph at the cursor with the blank lines after it.
 On the last paragraph, take the blank lines before it. With COUNT,
 select COUNT paragraphs."
+  :repeat selection
   :multiple-cursors t
   :merge-selections t
   (interactive "p")
@@ -1499,6 +1540,7 @@ select COUNT paragraphs."
 (hel-define-command hel-forward-paragraph (count &optional extend)
   "Select from the cursor to the beginning of the COUNT-th next paragraph.
 Without a next paragraph, select to the end of the buffer."
+  :repeat selection
   :multiple-cursors t
   :merge-selections t
   (interactive (list (prefix-numeric-value current-prefix-arg)
@@ -1510,6 +1552,7 @@ Without a next paragraph, select to the end of the buffer."
 (hel-define-command hel-backward-paragraph (count &optional extend)
   "Select to the beginning of the COUNT-th previous paragraph.
 Without a previous paragraph, select to the start of the buffer."
+  :repeat selection
   :multiple-cursors t
   :merge-selections t
   (interactive (list (prefix-numeric-value current-prefix-arg)
@@ -1530,6 +1573,7 @@ The message goes to the echo area and stays out of the *Messages* buffer."
   "Select the function at the cursor, or COUNT functions.
 The functions stay inside the parent of the first one. A repeated call
 adds COUNT more functions."
+  :repeat selection
   :multiple-cursors t
   :merge-selections t
   (interactive "p")
@@ -1540,6 +1584,7 @@ adds COUNT more functions."
   "Select the function at the cursor with its header comment and gap.
 The gap is the text up to the next function, or from the previous one
 when no function follows. With COUNT, select COUNT functions."
+  :repeat selection
   :multiple-cursors t
   :merge-selections t
   (interactive "p")
@@ -1550,6 +1595,7 @@ when no function follows. With COUNT, select COUNT functions."
   "Select from the cursor to the end of the function under the cursor.
 When point is already there, select the whole next function. With COUNT,
 go on to the end of the COUNT-th function."
+  :repeat selection
   :multiple-cursors t
   :merge-selections t
   (interactive (list (prefix-numeric-value current-prefix-arg)
@@ -1561,6 +1607,7 @@ go on to the end of the COUNT-th function."
   "Select from the cursor to the start of the function under the cursor.
 When point is already there, select the whole previous function. With
 COUNT, go on to the start of the COUNT-th function."
+  :repeat selection
   :multiple-cursors t
   :merge-selections t
   (interactive (list (prefix-numeric-value current-prefix-arg)
@@ -1570,6 +1617,7 @@ COUNT, go on to the start of the COUNT-th function."
 ;; mit
 (hel-define-command hel-mark-class (count)
   "Select the class or type at the cursor, or COUNT of them."
+  :repeat selection
   :multiple-cursors t
   :merge-selections t
   (interactive "p")
@@ -1579,6 +1627,7 @@ COUNT, go on to the start of the COUNT-th function."
 (hel-define-command hel-mark-around-class (count)
   "Select the class at the cursor with its header comment and gap.
 With COUNT, select COUNT classes."
+  :repeat selection
   :multiple-cursors t
   :merge-selections t
   (interactive "p")
@@ -1589,6 +1638,7 @@ With COUNT, select COUNT classes."
   "Select from the cursor to the end of the class under the cursor.
 When point is already there, select the whole next class. With COUNT,
 go on to the end of the COUNT-th class."
+  :repeat selection
   :multiple-cursors t
   :merge-selections t
   (interactive (list (prefix-numeric-value current-prefix-arg)
@@ -1600,6 +1650,7 @@ go on to the end of the COUNT-th class."
   "Select from the cursor to the start of the class under the cursor.
 When point is already there, select the whole previous class. With
 COUNT, go on to the start of the COUNT-th class."
+  :repeat selection
   :multiple-cursors t
   :merge-selections t
   (interactive (list (prefix-numeric-value current-prefix-arg)
@@ -1609,6 +1660,7 @@ COUNT, go on to the start of the COUNT-th class."
 ;; mia
 (hel-define-command hel-mark-argument (count)
   "Select the argument or parameter at the cursor, or COUNT of them."
+  :repeat selection
   :multiple-cursors t
   :merge-selections t
   (interactive "p")
@@ -1619,6 +1671,7 @@ COUNT, go on to the start of the COUNT-th class."
   "Select the argument at the cursor with the separator after it.
 On the last argument, take the separator before it. With COUNT, select
 COUNT arguments."
+  :repeat selection
   :multiple-cursors t
   :merge-selections t
   (interactive "p")
@@ -1629,6 +1682,7 @@ COUNT arguments."
   "Select from the cursor to the end of the argument under the cursor.
 When point is already there, select the whole next argument. With COUNT,
 go on to the end of the COUNT-th argument."
+  :repeat selection
   :multiple-cursors t
   :merge-selections t
   (interactive (list (prefix-numeric-value current-prefix-arg)
@@ -1640,6 +1694,7 @@ go on to the end of the COUNT-th argument."
   "Select from the cursor to the start of the argument under the cursor.
 When point is already there, select the whole previous argument. With
 COUNT, go on to the start of the COUNT-th argument."
+  :repeat selection
   :multiple-cursors t
   :merge-selections t
   (interactive (list (prefix-numeric-value current-prefix-arg)
@@ -1651,6 +1706,7 @@ COUNT, go on to the start of the COUNT-th argument."
   "Select the entry at the cursor, or COUNT of them.
 An entry is one element of a data structure: an element of a list, a key
 with its value in a dictionary, or a field of a struct."
+  :repeat selection
   :multiple-cursors t
   :merge-selections t
   (interactive "p")
@@ -1661,6 +1717,7 @@ with its value in a dictionary, or a field of a struct."
   "Select the entry at the cursor with the separator after it.
 On the last entry, take the separator before it. With COUNT, select COUNT
 entries."
+  :repeat selection
   :multiple-cursors t
   :merge-selections t
   (interactive "p")
@@ -1671,6 +1728,7 @@ entries."
   "Select from the cursor to the end of the entry under the cursor.
 When point is already there, select the whole next entry. With COUNT, go
 on to the end of the COUNT-th entry."
+  :repeat selection
   :multiple-cursors t
   :merge-selections t
   (interactive (list (prefix-numeric-value current-prefix-arg)
@@ -1682,6 +1740,7 @@ on to the end of the COUNT-th entry."
   "Select from the cursor to the start of the entry under the cursor.
 When point is already there, select the whole previous entry. With COUNT,
 go on to the start of the COUNT-th entry."
+  :repeat selection
   :multiple-cursors t
   :merge-selections t
   (interactive (list (prefix-numeric-value current-prefix-arg)
@@ -1693,6 +1752,7 @@ go on to the start of the COUNT-th entry."
   "Select the comment at the cursor, or COUNT comments.
 A comment holds all the comment lines that have no blank line between
 them."
+  :repeat selection
   :multiple-cursors t
   :merge-selections t
   (interactive "p")
@@ -1703,6 +1763,7 @@ them."
   "Select the comment at the cursor with the blank lines after it.
 After code, the gap is the blanks on the line. With COUNT, select COUNT
 comments."
+  :repeat selection
   :multiple-cursors t
   :merge-selections t
   (interactive "p")
@@ -1713,6 +1774,7 @@ comments."
   "Select from the cursor to the end of the comment under the cursor.
 When point is already there, select the whole next comment. With COUNT,
 go on to the end of the COUNT-th comment."
+  :repeat selection
   :multiple-cursors t
   :merge-selections t
   (interactive (list (prefix-numeric-value current-prefix-arg)
@@ -1724,6 +1786,7 @@ go on to the end of the COUNT-th comment."
   "Select from the cursor to the start of the comment under the cursor.
 When point is already there, select the whole previous comment. With
 COUNT, go on to the start of the COUNT-th comment."
+  :repeat selection
   :multiple-cursors t
   :merge-selections t
   (interactive (list (prefix-numeric-value current-prefix-arg)
@@ -1736,6 +1799,7 @@ COUNT, go on to the start of the COUNT-th comment."
 (hel-define-command hel-mark-inner-double-quoted (count)
   "Select the text between the double quotes at the cursor.
 COUNT goes COUNT - 1 enclosing pairs of the same mark outward."
+  :repeat selection
   :multiple-cursors t
   :merge-selections t
   (interactive "p")
@@ -1745,6 +1809,7 @@ COUNT goes COUNT - 1 enclosing pairs of the same mark outward."
 (hel-define-command hel-mark-a-double-quoted (count)
   "Select the text between the double quotes at the cursor, with the quotes.
 COUNT goes COUNT - 1 enclosing pairs of the same mark outward."
+  :repeat selection
   :multiple-cursors t
   :merge-selections t
   (interactive "p")
@@ -1754,6 +1819,7 @@ COUNT goes COUNT - 1 enclosing pairs of the same mark outward."
 (hel-define-command hel-mark-inner-single-quoted (count)
   "Select the text between the single quotes at the cursor.
 COUNT goes COUNT - 1 enclosing pairs of the same mark outward."
+  :repeat selection
   :multiple-cursors t
   :merge-selections t
   (interactive "p")
@@ -1763,6 +1829,7 @@ COUNT goes COUNT - 1 enclosing pairs of the same mark outward."
 (hel-define-command hel-mark-a-single-quoted (count)
   "Select the text between the single quotes at the cursor, with the quotes.
 COUNT goes COUNT - 1 enclosing pairs of the same mark outward."
+  :repeat selection
   :multiple-cursors t
   :merge-selections t
   (interactive "p")
@@ -1772,6 +1839,7 @@ COUNT goes COUNT - 1 enclosing pairs of the same mark outward."
 (hel-define-command hel-mark-inner-back-quoted (count)
   "Select the text between the backquotes at the cursor.
 COUNT goes COUNT - 1 enclosing pairs of the same mark outward."
+  :repeat selection
   :multiple-cursors t
   :merge-selections t
   (interactive "p")
@@ -1781,6 +1849,7 @@ COUNT goes COUNT - 1 enclosing pairs of the same mark outward."
 (hel-define-command hel-mark-a-back-quoted (count)
   "Select the text between the backquotes at the cursor, with the quotes.
 COUNT goes COUNT - 1 enclosing pairs of the same mark outward."
+  :repeat selection
   :multiple-cursors t
   :merge-selections t
   (interactive "p")
@@ -1792,6 +1861,7 @@ COUNT goes COUNT - 1 enclosing pairs of the same mark outward."
 The whitespace at the edges of the text stays out. A repeated key
 selects inside the next parentheses outward, and COUNT goes COUNT - 1
 pairs outward."
+  :repeat selection
   :multiple-cursors t
   :merge-selections t
   (interactive "p")
@@ -1802,6 +1872,7 @@ pairs outward."
   "Select the parentheses around the cursor, with the text inside.
 A repeated key selects the next parentheses outward, and COUNT goes
 COUNT - 1 pairs outward."
+  :repeat selection
   :multiple-cursors t
   :merge-selections t
   (interactive "p")
@@ -1813,6 +1884,7 @@ COUNT - 1 pairs outward."
 The whitespace at the edges of the text stays out. A repeated key
 selects inside the next square brackets outward, and COUNT goes
 COUNT - 1 pairs outward."
+  :repeat selection
   :multiple-cursors t
   :merge-selections t
   (interactive "p")
@@ -1823,6 +1895,7 @@ COUNT - 1 pairs outward."
   "Select the square brackets around the cursor, with the text inside.
 A repeated key selects the next square brackets outward, and COUNT goes
 COUNT - 1 pairs outward."
+  :repeat selection
   :multiple-cursors t
   :merge-selections t
   (interactive "p")
@@ -1834,6 +1907,7 @@ COUNT - 1 pairs outward."
 The whitespace at the edges of the text stays out. A repeated key
 selects inside the next curly brackets outward, and COUNT goes
 COUNT - 1 pairs outward."
+  :repeat selection
   :multiple-cursors t
   :merge-selections t
   (interactive "p")
@@ -1844,6 +1918,7 @@ COUNT - 1 pairs outward."
   "Select the curly brackets around the cursor, with the text inside.
 A repeated key selects the next curly brackets outward, and COUNT goes
 COUNT - 1 pairs outward."
+  :repeat selection
   :multiple-cursors t
   :merge-selections t
   (interactive "p")
@@ -1855,6 +1930,7 @@ COUNT - 1 pairs outward."
 The whitespace at the edges of the text stays out. A repeated key
 selects inside the next angle brackets outward, and COUNT goes
 COUNT - 1 pairs outward."
+  :repeat selection
   :multiple-cursors t
   :merge-selections t
   (interactive "p")
@@ -1865,6 +1941,7 @@ COUNT - 1 pairs outward."
   "Select the angle brackets around the cursor, with the text inside.
 A repeated key selects the next angle brackets outward, and COUNT goes
 COUNT - 1 pairs outward."
+  :repeat selection
   :multiple-cursors t
   :merge-selections t
   (interactive "p")
@@ -1877,6 +1954,7 @@ Use the buffer's syntax to find the brackets.
 At a bare cursor, choose the smallest pair containing its character.
 Leave out whitespace that pads the brackets. A repeated key selects
 inside the next pair outward, and COUNT goes COUNT - 1 pairs outward."
+  :repeat selection
   :multiple-cursors t
   :merge-selections t
   (interactive "p")
@@ -1889,6 +1967,7 @@ Use the buffer's syntax to find the brackets.
 At a bare cursor, choose the smallest pair containing its character.
 A repeated key selects the next pair outward, and COUNT goes COUNT - 1
 pairs outward."
+  :repeat selection
   :multiple-cursors t
   :merge-selections t
   (interactive "p")
@@ -1906,6 +1985,7 @@ pairs outward."
 The key finds its pair through `hel-surround-alist'. A character without
 a source pairs with itself. COUNT goes COUNT - 1 pairs outward when the
 pairs nest."
+  :repeat selection
   :multiple-cursors t
   :merge-selections t
   (interactive "p")
@@ -1918,6 +1998,7 @@ pairs nest."
 The key finds its pair through `hel-surround-alist'. A character without
 a source pairs with itself. COUNT goes COUNT - 1 pairs outward when the
 pairs nest."
+  :repeat selection
   :multiple-cursors t
   :merge-selections t
   (interactive "p")
@@ -2043,6 +2124,7 @@ mode. In other modes the region keeps its indentation, and the new lines
 take the least indentation of the region."
           (propertize "m s x" 'face 'help-key-binding)
           (propertize "x" 'face 'help-key-binding))
+  :repeat edit
   :multiple-cursors t
   (interactive)
   (when-let* ((selection (hel-selection))
@@ -2078,6 +2160,7 @@ deletes only the brackets.
 
 will be removed. An empty prompt deletes the nearest enclosing tag."
           (propertize "m d x" 'face 'help-key-binding))
+  :repeat edit
   :multiple-cursors t
   (interactive)
   (when-let* ((char (read-char "Delete pair: " t))
@@ -2105,6 +2188,7 @@ breaks between them and the text stay.
 %s -- replace one HTML tag with another. Leave the old tag name empty
 to replace the nearest enclosing tags regardless of their name."
           (propertize "m r x" 'face 'help-key-binding))
+  :repeat edit
   :multiple-cursors t
   (interactive)
   (when-let* ((char (read-char "Replace pair: " t))

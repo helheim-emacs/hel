@@ -194,7 +194,8 @@ use it."
   "z b" '("scroll to bottom" . hel-scroll-line-to-bottom)
 
   ;; Misc
-  "."     #'repeat
+  "."     #'hel-repeat-edit
+  "M-."   #'hel-repeat-selection
   "C-s"   #'hel-save-point-to-mark-ring
   "C-o"   #'hel-backward-mark-ring
   "C-<i>" #'hel-forward-mark-ring

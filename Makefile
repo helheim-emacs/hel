@@ -47,7 +47,7 @@ endif
 # input, a prompt in a test fails at once instead of waiting.
 BATCH := timeout $(TIMEOUT) $(EMACS) -Q --batch
 
-SUITES  := behaviour node text-object word-motion selection search surround
+SUITES  := behaviour node text-object word-motion selection search surround repeat
 SOURCES := $(wildcard hel*.el)
 ELC     := $(SOURCES:%.el=$(BUILD)/%.elc)
 

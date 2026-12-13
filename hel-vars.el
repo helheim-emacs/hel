@@ -572,7 +572,30 @@ The list is the one that `hel-selections' returns.")
   "The values of the cursors that `hel-restore-cursors' brings back.
 The list is the one that `hel-selections' returns.")
 
-(defvar-local hel--input-cache nil)
+(defvar-local hel--reader-results nil
+  "Alist with saved input-reading functions results.
+The value is an alist of ((READER-NAME PROMPT) . ANSWER) entries.
+READER-NAME is the string with the name of an input-reading function
+registered with `hel-remember-reader-results'.
+
+PROMPT is the prompt string that reader shows to user waiting for their
+answer. It is a part of the key to distinguish two calls of the same
+function with different prompts.")
+
+(defvar hel--last-edit nil
+  "The last completed edit as a `hel--repeat-command', or nil.")
+
+(defvar hel--last-selection-command nil
+  "The last compound selection as a `hel--repeat-command', or nil.")
+
+(defvar hel--repeat-replaying nil
+  "Non-nil while repeating saved command.")
+
+(hel-defvar-permanent-local hel--repeat-recording nil
+  "The command being recorded for repeat and its recursive-edit depth.")
+
+(hel-defvar-permanent-local hel--repeat-insert nil
+  "The Insert entry command awaiting its final text, and its text boundaries.")
 
 (hel-defvar-permanent-local hel--narrowed-base-buffer nil)
 

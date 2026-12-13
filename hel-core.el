@@ -70,6 +70,8 @@
         (add-hook 'pre-command-hook  #'hel--pre-command-hook 90 t)
         (add-hook 'post-command-hook #'hel--post-command-hook 90 t)
         (add-hook 'after-revert-hook #'hel-disable-multiple-cursors-mode 90 t)
+        (add-hook 'kill-buffer-hook #'hel--repeat-discard-insert nil t)
+        (add-hook 'after-revert-hook #'hel--repeat-discard-insert nil t)
         (setq hel-input-method current-input-method)
         (add-hook 'input-method-activate-hook #'hel-activate-input-method 90 t)
         (add-hook 'input-method-deactivate-hook #'hel-deactivate-input-method 90 t)
@@ -79,15 +81,19 @@
     (remove-hook 'post-command-hook #'hel--post-command-hook t)
     (remove-hook 'pre-command-hook  #'hel--pre-command-hook t)
     (remove-hook 'after-revert-hook #'hel-disable-multiple-cursors-mode t)
+    (remove-hook 'kill-buffer-hook #'hel--repeat-discard-insert t)
+    (remove-hook 'after-revert-hook #'hel--repeat-discard-insert t)
     (remove-hook 'input-method-activate-hook #'hel-activate-input-method t)
     (remove-hook 'input-method-deactivate-hook #'hel-deactivate-input-method t)
+    (hel--repeat-discard-insert)
     (hel--single-undo-step-end)
     (hel-disable-multiple-cursors-mode)
     ;; Normal state hides the cursor of Emacs.
     (unless hel--cursor-hidden?
       (kill-local-variable 'cursor-type))
     (setq hel-this-command nil
-          hel--input-cache nil)
+          hel--repeat-recording nil
+          hel--reader-results nil)
     (hel-disable-current-state)
     (activate-input-method hel-input-method)))
 
@@ -487,7 +493,8 @@ MODE and STATE should be symbols."
               hel--insert-tick (buffer-chars-modified-tick))
         (hel-with-each-cursor
           (deactivate-mark)
-          (set-marker (mark-marker) (point))))
+          (set-marker (mark-marker) (point)))
+        (hel--repeat-start-insert))
     ;; else
     (hel-push-point)
     (if (and (eql hel--insert-tick (buffer-chars-modified-tick))
@@ -787,6 +794,45 @@ a Hel modal state. Can be a symbol or list of symbols.
   (apply #'hel-keymap-set hel-overriding-local-map args)
   (hel-update-active-keymaps))
 
+;;; Remember reader functions results
+
+(defmacro hel-remember-reader-results (function-symbol)
+  "Remember the reader function result to reuse it later.
+FUNCTION-SYMBOL names a function that takes a prompt as its first argument,
+and return users answer, like `read-char' does.
+
+Calls to the same reader with equal prompts rewrite the saved answer,
+so different questions must have distinct prompts."
+  `(hel-define-advice ,function-symbol
+       (:around (func &rest args) hel-remember-reader-results)
+     "Reuse saved answers when sharing or repeating command input."
+     (if (or hel-multiple-cursors-mode
+             hel--repeat-recording
+             hel--repeat-replaying)
+         (let* ((prompt (car-safe args))
+                (key (list ,(symbol-name function-symbol) prompt)))
+           ;; Distinguish a saved nil result from a missing entry.
+           (pcase (assoc key hel--reader-results)
+             (`(,_ . ,answer) answer)
+             (_
+              (if hel--repeat-replaying
+                  ;; We are replaying but no answer saved.
+                  (user-error "No saved input for %s" ,(symbol-name function-symbol))
+                ;; Else remember the answer.
+                (let ((answer (apply func args)))
+                  (push (cons key answer) hel--reader-results)
+                  answer)))))
+       ;; else
+       (apply func args))))
+
+(hel-remember-reader-results read-char)
+(hel-remember-reader-results read-quoted-char)
+(hel-remember-reader-results read-string)
+(hel-remember-reader-results read-from-kill-ring)
+(hel-remember-reader-results read-char-from-minibuffer)
+(hel-remember-reader-results read-char-by-name) ; is used by `insert-char'
+(hel-remember-reader-results register-read-with-preview)
+
 ;;; Command loop hooks
 
 (defun hel--pre-command-hook ()
@@ -797,6 +843,7 @@ a Hel modal state. Can be a symbol or list of symbols.
           hel--default-font-height nil)
     (setq hel--selection-record (list (current-buffer) (mark t) mark-active
                                       hel-extend-selection))
+    (hel--repeat-start-recording)
     (cond (hel-normal-state
            (hel--single-undo-step-beginning))
           (hel-insert-state
@@ -822,9 +869,14 @@ a Hel modal state. Can be a symbol or list of symbols.
             (when (hel--merge-cursors-p hel-this-command)
               (hel-merge-overlapping-selections)))
         (error
+         (setq hel--repeat-recording nil)
+         (hel--repeat-discard-insert)
          (message "[Hel] error while executing command for secondary cursor: %s"
                   (error-message-string err)))
-        (quit))) ;; "C-g" during multistage command.
+        (quit
+         (setq hel--repeat-recording nil)
+         (hel--repeat-discard-insert))))
+    (hel--repeat-finish-recording)
     (when hel-normal-state
       (condition-case err
           (hel--single-undo-step-end)
@@ -834,7 +886,7 @@ a Hel modal state. Can be a symbol or list of symbols.
     (unless (eq hel--selection-owner (selected-window))
       (hel--switch-selection-owner))
     (setq hel-this-command nil
-          hel--input-cache nil
+          hel--reader-results nil
           hel--selection-record nil)
     (hel-maybe-update-active-keymaps)))
 
@@ -866,7 +918,6 @@ reports it."
          (hel--handle-command-errors (hel--main-cursor-error))))
   (when (hel--merge-cursors-p command)
     (hel-merge-overlapping-selections))
-  (setq hel--input-cache nil)
   (-when-let ((condition . data) (hel--main-cursor-error))
     (signal condition data)))
 
@@ -937,6 +988,151 @@ secondary cursor."
              ((functionp command) ;; COMMAND is a lambda
               t))))
 
+;;; Repeat
+
+(cl-defstruct (hel--repeat-command
+               (:constructor hel--repeat-command-create)
+               (:copier nil))
+  "A command and the input needed to repeat it at the current selections.
+Input values are shared and must be treated as read-only."
+  (symbol nil :documentation "The interactive command symbol to invoke.")
+  (prefix nil :documentation "The command's raw prefix argument.")
+  (event nil :documentation "The command's original `last-command-event'.")
+  (reader-results nil :documentation "\
+See `hel--reader-results' and `hel-remember-reader-results'.")
+  (inserted-text nil :documentation "\
+The main cursor's final Insert text, or nil for an ordinary command.
+A string, including the empty string, means the command is an Insert entry
+whose resulting insertion points receive this text when repeated."))
+
+(cl-defstruct (hel--repeat-recording (:constructor hel--repeat-recording-create))
+  (depth nil :documentation "The command's recursive-edit depth.")
+  (command nil :documentation "The `hel--repeat-command' instance."))
+
+(cl-defstruct (hel--repeat-insert (:constructor hel--repeat-insert-create))
+  (command nil :documentation "The `hel--repeat-command' instance.")
+  (begin nil :documentation "Marker before the main cursor's inserted text.")
+  (end nil :documentation "Marker after the main cursor's inserted text."))
+
+(defun hel--repeat (category count)
+  "Repeat the saved CATEGORY command COUNT times on the current selections."
+  (unless (< 0 count)
+    (user-error "Repeat count must be positive"))
+  (let* ((hel--repeat-replaying t)
+         (record (or (pcase category
+                       ('edit hel--last-edit)
+                       ('selection hel--last-selection-command))
+                     (user-error "No %s to repeat" category)))
+         (command (hel--repeat-command-symbol record))
+         (current-prefix-arg (hel--repeat-command-prefix record))
+         (last-command-event (hel--repeat-command-event record))
+         (hel--reader-results (hel--repeat-command-reader-results record))
+         (text (hel--repeat-command-inserted-text record)))
+    (dotimes (_ count)
+      (hel-with-single-undo-step
+        (hel--execute-command-for-all-cursors command)
+        (when text
+          (unless hel-insert-state
+            (user-error "Saved entry command did not enter Insert state"))
+          (unwind-protect
+              (hel-with-each-cursor (insert text))
+            ;; Leaving Insert is a separate command when typing normally.
+            ;; Its fresh deactivation flag preserves the selection made
+            ;; on exit.
+            (setq deactivate-mark nil)
+            (hel-normal-state 1)))
+        (when deactivate-mark (deactivate-mark))))))
+
+(defun hel--repeat-start-recording ()
+  "Start recording a Normal-state command marked for repeat.
+Record only commands with `hel-repeat' property set to `edit' or `selection'."
+  (setq hel--repeat-recording nil)
+  (when (and hel-normal-state
+             (not hel--repeat-replaying)
+             (symbolp this-command)
+             (memq (get this-command 'hel-repeat) '(edit selection)))
+    (setq hel--reader-results nil)
+    (setq hel--repeat-recording
+          (hel--repeat-recording-create
+           :depth (recursion-depth)
+           :command (hel--repeat-command-create
+                     :symbol this-command
+                     ;; We run this in pre-command-hook where the incoming
+                     ;; argument is still in `prefix-arg', not yet in
+                     ;; `current-prefix-arg'.
+                     :prefix prefix-arg
+                     :event last-command-event)))))
+
+(defun hel--repeat-finish-recording ()
+  "Save a completed command or Insert result for repeat."
+  (condition-case err
+      (progn
+        (hel--repeat-finish-command)
+        (hel--repeat-finish-insert))
+    (error
+     (setq hel--repeat-recording nil)
+     (hel--repeat-discard-insert)
+     (message "[Hel] Cannot record repeat: %s" (error-message-string err)))))
+
+(defun hel--repeat-finish-command ()
+  "Finish the current command's repeat recording.
+If no main-cursor error was reported, save its reader answers and, unless an
+Insert result is pending, save the command for repeat. Otherwise, discard
+pending Insert capture. Process the recording only at the `recursive-edit'
+depth where the command started."
+  (cl-symbol-macrolet
+      ((recording hel--repeat-recording)
+       (recording-depth        (hel--repeat-recording-depth recording))
+       (recording-command      (hel--repeat-recording-command recording))
+       (command-symbol         (hel--repeat-command-symbol recording-command))
+       (command-reader-results (hel--repeat-command-reader-results recording-command)))
+    (when (and recording
+               (= recording-depth (recursion-depth)))
+      (if (not (hel--main-cursor-error))
+          (progn
+            (setf command-reader-results hel--reader-results)
+            (unless hel--repeat-insert
+              (pcase (get command-symbol 'hel-repeat)
+                ('edit      (setq hel--last-edit recording-command))
+                ('selection (setq hel--last-selection-command recording-command)))))
+        ;; else
+        (hel--repeat-discard-insert))
+      (setq hel--repeat-recording nil))))
+
+(defun hel--repeat-start-insert ()
+  "Start capturing the main cursor's Insert result."
+  (hel--repeat-discard-insert)
+  (when (and hel--repeat-recording
+             (not hel--repeat-replaying))
+    (setq hel--repeat-insert
+          (hel--repeat-insert-create
+           :command (hel--repeat-recording-command hel--repeat-recording)
+           :begin (copy-marker (point))
+           :end   (copy-marker (point) t)))))
+
+(defun hel--repeat-finish-insert ()
+  "Finish recording the main cursor's Insert result when Insert ends.
+A Normal-state exit without a main-cursor error saves the final text for
+repeat. Every other exit discards the recording. Release its span markers
+when the recording ends."
+  (when (and hel--repeat-insert (not hel-insert-state))
+    (unwind-protect
+        (when (and hel-normal-state (not (hel--main-cursor-error)))
+          (let ((command (hel--repeat-insert-command hel--repeat-insert)))
+            (setf (hel--repeat-command-inserted-text command)
+                  (buffer-substring-no-properties
+                   (hel--repeat-insert-begin hel--repeat-insert)
+                   (hel--repeat-insert-end hel--repeat-insert)))
+            (setq hel--last-edit command)))
+      (hel--repeat-discard-insert))))
+
+(defun hel--repeat-discard-insert ()
+  "Discard the pending Insert result and release its text boundaries."
+  (when hel--repeat-insert
+    (set-marker (hel--repeat-insert-begin hel--repeat-insert) nil)
+    (set-marker (hel--repeat-insert-end hel--repeat-insert) nil)
+    (setq hel--repeat-insert nil)))
+
 ;;; Commands that fail at some cursors
 
 (defun hel--record-main-cursor-error (error _context _caller)
@@ -988,172 +1184,6 @@ signalled ERROR, in buffer order."
                (if (= removed 1) "cursor" "cursors")
                (substitute-command-keys "\\[hel-restore-cursors]")
                (if (= removed 1) "it" "them")))))
-
-;;; Command settings
-
-(defmacro hel-cache-input (fn-name)
-  "Advice function to cache users input to use it with all cursors.
-
-This macro wraps functions in around advice that caches the user's response so
-it can be reused across all cursors.
-
-FN-NAME must be an interactive function that takes PROMPT as its first argument,
-like `read-char' or `read-from-minibuffer'. The PROMPT argument will be used as
-a hash key to distinguish between different calls to FN-NAME within the same
-command. Calls with equal PROMPT or without it would be indistinguishable."
-  `(hel-define-advice ,fn-name (:around (orig-fun &rest args) hel-cache-input)
-     "Cache the users input to use it with multiple cursors."
-     (if hel-multiple-cursors-mode
-         (let* (;; Use PROMPT argument as a hash key to distinguish different
-                ;; calls of `read-char' like functions within one command.
-                (prompt (car-safe args))
-                (key (list ,(symbol-name fn-name) prompt)))
-           (with-memoization (alist-get key hel--input-cache nil nil #'equal)
-             (apply orig-fun args)))
-       ;; else
-       (apply orig-fun args))))
-
-(defun hel-set-unsupported-command (symbol)
-  "Prevent command from being executed while there are multiple cursors."
-  (hel-advice-add symbol :around #'hel--unsupported-a)
-  (put symbol 'hel-unsupported t))
-
-(defun hel--unsupported-a (orig-fun &rest args)
-  "Prevent command from being executed while there are multiple cursors."
-  (unless (and hel-multiple-cursors-mode
-               (called-interactively-p 'any))
-    (apply orig-fun args)))
-
-(defun hel-set-multiple-cursors-command (symbol)
-  "Mark command to be executed for all cursors."
-  (put symbol 'multiple-cursors t))
-
-(defun hel-set-single-cursor-command (symbol)
-  "Mark command to be executed only for main cursor."
-  (put symbol 'multiple-cursors nil))
-
-;; Execute following commands for ALL cursor.
-(mapc #'hel-set-multiple-cursors-command
-      '(append-next-kill
-        back-to-indentation
-        backward-char
-        backward-delete-char-untabify
-        backward-kill-word
-        backward-list
-        backward-paragraph
-        backward-sexp
-        backward-word
-        beginning-of-line
-        capitalize-word
-        comment-dwim             ;; gc
-        default-indent-new-line
-        delete-backward-char
-        delete-blank-lines
-        delete-char
-        delete-forward-char
-        downcase-word
-        end-of-line
-        eval-defun
-        eval-expression
-        exchange-point-and-mark
-        fill-region              ;; gq
-        forward-char
-        forward-list
-        forward-paragraph
-        forward-sexp
-        forward-word
-        hippie-expand
-        indent-region            ;; =
-        indent-rigidly-left      ;; >
-        indent-rigidly-right     ;; <
-        insert-char              ;; C-x 8 RET
-        join-line
-        just-one-space
-        keyboard-quit            ;; C-g
-        kill-line
-        kill-region
-        kill-ring-save
-        kill-whole-line
-        kill-word
-        left-char
-        left-word
-        move-beginning-of-line
-        move-end-of-line
-        newline
-        newline-and-indent
-        next-line
-        org-cycle
-        org-delete-backward-char
-        org-force-self-insert
-        org-indent-region
-        org-metaup
-        org-return
-        org-self-insert-command
-        previous-line
-        quoted-insert            ;; C-q
-        repeat
-        right-char
-        right-word
-        self-insert-command
-        set-mark-command
-        transpose-chars
-        transpose-lines
-        transpose-paragraphs
-        transpose-regions
-        transpose-sexps
-        upcase-word
-        yank
-        yank-pop
-        zap-to-char))
-
-;; Execute following commands only for MAIN cursor.
-(mapc #'hel-set-single-cursor-command
-      '(browse-url-at-point      ;; gx
-        delete-other-windows
-        describe-bindings
-        describe-function
-        describe-mode
-        describe-prefix-bindings
-        digit-argument
-        edebug-next-mode
-        eval-buffer
-        exit-minibuffer
-        find-file-at-point       ;; gf
-        hel-normal-state         ;; <escape>
-        kill-buffer-and-window
-        minibuffer-complete-and-exit
-        mouse-drag-region
-        mouse-set-point
-        mwheel-scroll
-        negative-argument
-        other-window
-        quit-window
-        repeat-complex-command
-        save-buffer
-        scroll-down-command
-        scroll-up-command
-        split-window-below
-        split-window-right
-        tab-bar-mouse-down-1
-        tab-next
-        tab-previous
-        toggle-frame-fullscreen
-        toggle-input-method
-        top-level
-        undefined
-        undo
-        undo-redo
-        undo-fu-only-redo
-        undo-fu-only-undo
-        undo-tree-redo
-        undo-tree-undo
-        universal-argument
-        universal-argument-more
-        view-echo-area-messages
-        windmove-down
-        windmove-left
-        windmove-right
-        windmove-up))
 
 ;;; Undo
 
@@ -1458,9 +1488,9 @@ motions extend the selection."
                     window 'hel--selection
                     (hel--window-selection-create :point (make-marker)
                                                   :mark (make-marker))))))
-    (setf (hel--window-selection-buffer saved) (current-buffer)
-          (hel--window-selection-active saved) active?
-          (hel--window-selection-extending saved) extending?)
+    (setf (hel--window-selection-buffer saved) (current-buffer))
+    (setf (hel--window-selection-active saved) active?)
+    (setf (hel--window-selection-extending saved) extending?)
     (set-marker (hel--window-selection-point saved) (window-point window))
     (set-marker (hel--window-selection-mark saved) mark)))
 
@@ -1502,7 +1532,152 @@ extend, but the mark stays where it is."
     (set-marker (hel--window-selection-point saved) nil)
     (set-marker (hel--window-selection-mark saved) nil)))
 
-;;; Whitelists
+;;; Multiple-cursor policies
+;;;; Defaults
+
+(defun hel-set-unsupported-command (symbol)
+  "Prevent command from being executed while there are multiple cursors."
+  (hel-advice-add symbol :around #'hel--unsupported-a)
+  (put symbol 'hel-unsupported t))
+
+(defun hel--unsupported-a (orig-fun &rest args)
+  "Prevent command from being executed while there are multiple cursors."
+  (unless (and hel-multiple-cursors-mode
+               (called-interactively-p 'any))
+    (apply orig-fun args)))
+
+(defun hel-set-multiple-cursors-command (symbol)
+  "Mark command to be executed for all cursors."
+  (put symbol 'multiple-cursors t))
+
+(defun hel-set-single-cursor-command (symbol)
+  "Mark command to be executed only for main cursor."
+  (put symbol 'multiple-cursors nil))
+
+;; Execute following commands for ALL cursor.
+(mapc #'hel-set-multiple-cursors-command
+      '(append-next-kill
+        back-to-indentation
+        backward-char
+        backward-delete-char-untabify
+        backward-kill-word
+        backward-list
+        backward-paragraph
+        backward-sexp
+        backward-word
+        beginning-of-line
+        capitalize-word
+        comment-dwim             ; gc
+        default-indent-new-line
+        delete-backward-char
+        delete-blank-lines
+        delete-char
+        delete-forward-char
+        downcase-word
+        end-of-line
+        eval-defun
+        eval-expression
+        exchange-point-and-mark
+        fill-region              ; gq
+        forward-char
+        forward-list
+        forward-paragraph
+        forward-sexp
+        forward-word
+        hippie-expand
+        indent-region            ; =
+        indent-rigidly-left      ; >
+        indent-rigidly-right     ; <
+        insert-char              ; C-x 8 RET
+        join-line
+        just-one-space
+        keyboard-quit            ; C-g
+        kill-line
+        kill-region
+        kill-ring-save
+        kill-whole-line
+        kill-word
+        left-char
+        left-word
+        move-beginning-of-line
+        move-end-of-line
+        newline
+        newline-and-indent
+        next-line
+        org-cycle
+        org-delete-backward-char
+        org-force-self-insert
+        org-indent-region
+        org-metaup
+        org-return
+        org-self-insert-command
+        previous-line
+        quoted-insert            ; C-q
+        repeat
+        right-char
+        right-word
+        self-insert-command
+        set-mark-command
+        transpose-chars
+        transpose-lines
+        transpose-paragraphs
+        transpose-regions
+        transpose-sexps
+        upcase-word
+        yank
+        yank-pop
+        zap-to-char))
+
+;; Execute following commands only for MAIN cursor.
+(mapc #'hel-set-single-cursor-command
+      '(browse-url-at-point      ; gx
+        delete-other-windows
+        describe-bindings
+        describe-function
+        describe-mode
+        describe-prefix-bindings
+        digit-argument
+        edebug-next-mode
+        eval-buffer
+        exit-minibuffer
+        find-file-at-point       ; gf
+        hel-normal-state         ; <escape>
+        kill-buffer-and-window
+        minibuffer-complete-and-exit
+        mouse-drag-region
+        mouse-set-point
+        mwheel-scroll
+        negative-argument
+        other-window
+        quit-window
+        repeat-complex-command
+        save-buffer
+        scroll-down-command
+        scroll-up-command
+        split-window-below
+        split-window-right
+        tab-bar-mouse-down-1
+        tab-next
+        tab-previous
+        toggle-frame-fullscreen
+        toggle-input-method
+        top-level
+        undefined
+        undo
+        undo-redo
+        undo-fu-only-redo
+        undo-fu-only-undo
+        undo-tree-redo
+        undo-tree-undo
+        universal-argument
+        universal-argument-more
+        view-echo-area-messages
+        windmove-down
+        windmove-left
+        windmove-right
+        windmove-up))
+
+;;;; User choices
 
 (defun hel--prompt-for-unknown-command (command)
   "Ask the user whether the COMMAND should be executed for all cursors or not,

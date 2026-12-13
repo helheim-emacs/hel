@@ -362,8 +362,15 @@ Return nil on success, and the message of an error that stopped the keys."
   (let ((failure (condition-case err
                      (progn (execute-kbd-macro (vconcat (hel-test--keys keys) [f35]))
                             nil)
-                   (error (error-message-string err))
-                   (quit "Quit"))))
+                   ;; The macro runner propagates failures instead of calling
+                   ;; `command-error-function'. Report them as the ordinary
+                   ;; command loop does before post-command processing resumes.
+                   (error
+                    (hel--record-main-cursor-error err nil nil)
+                    (error-message-string err))
+                   (quit
+                    (hel--record-main-cursor-error '(quit) nil nil)
+                    "Quit"))))
     (when hel-test--unexpected-prompts
       (ert-fail (list "Keys caused a prompt" keys hel-test--unexpected-prompts)))
     (when hel-test--end-in-minibuffer

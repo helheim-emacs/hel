@@ -547,9 +547,9 @@ selection by default."
 
 (cl-defun hel-selection-direction (&optional (selection (hel-selection)))
   "Return the direction of SELECTION: 1 forward, -1 backward.
-Return nil for a selection of at most one character, such as a bare
-cursor.  SELECTION has the form that `hel-selection' returns, and is
-the selection by default."
+Return nil for a selection of at most one character, such as a bare cursor.
+SELECTION has the form that `hel-selection' returns, and is the selection
+by default."
   (-second-item selection))
 
 (cl-defun hel-selection-empty-p (&optional (selection (hel-selection)))

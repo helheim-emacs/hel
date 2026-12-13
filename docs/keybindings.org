@@ -188,6 +188,27 @@ All keys available in Emacs state are also work in Normal state.
 
 - =gj= / =gk= :: Go to line *down* / *up*.
 
+** Repeat
+
+- =.= :: Repeat the last edit on the current selections.
+- =M-.= :: Repeat the last compound selection independently of the last edit.
+
+Edits include =c a i I A o O r d gu gU J ~ ms md mr=. For an Insert edit,
+repeat uses the entry operation and the main cursor's final inserted text,
+including accepted completion or snippet text. Moving point before leaving
+Insert does not shorten the saved text. The same text is used at every
+cursor when repeating.
+
+Compound selections include =mi= / =ma= text objects and their =]= / =[=
+motions. Ordinary =w b e= motions, search, and undo leave both histories
+unchanged. The histories remain available when switching buffers.
+
+A count repeats the saved operation that many times, retaining its original
+count. Each edit repetition is one undo step. For example, select a word,
+press =* c=, type its replacement, and leave Insert; =n .= replaces the next
+occurrence. After =md"= or =mr]}=, move to another pair and press =.= to make
+the same conversion there without answering the prompts again.
+
 ** Changes
 
 - =i= / =a= :: *insert* / *append*: Switch to Insert state *before* / *after* selection.

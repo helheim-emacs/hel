@@ -46,13 +46,15 @@ runs it.
 | ~word-motion~ | =w=, =e=, =b= and their WORD forms                                      | yes        |
 | ~selection~   | setting and reading the selection, and the functions on ranges      | yes        |
 | ~search~      | the helpers of search: binary search, match ranges, the session     | yes        |
+| ~repeat~      | independent edit and selection histories through the real keys    | no         |
 | ~surround~    | the bounds of quotes and brackets, and the limits that comments set | yes        |
 
 The *behaviour* suite presses keys through the real keymaps and compares the
 text, the selection, the cursors and the state with the expected ones. Its
 cases are tables of rows like ~("foo |bar baz" "w" "foo ^bar |baz")~: the
 text before, the keys, and the text after. Some commands in it reach
-a minibuffer prompt, so this suite runs only in batch.
+a minibuffer prompt, so this suite runs only in batch. The *repeat* suite also presses keys and
+opens tag prompts, and runs only through =make=.
 
 The *node*, *text-object*, *word-motion* and *selection* suites call the
 commands and the functions of Hel directly. The *search* suite tests pure

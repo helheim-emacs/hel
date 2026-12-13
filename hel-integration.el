@@ -85,15 +85,6 @@ in the command loop, and the secondary cursors can pick up on those instead."
   (unless hel-executing-command-for-secondary-cursor
     (apply orig-fun args)))
 
-(hel-cache-input read-char)
-(hel-cache-input read-quoted-char)
-(hel-cache-input read-string)
-(hel-cache-input read-from-kill-ring)
-(hel-cache-input read-char-from-minibuffer)
-(hel-cache-input read-char-by-name) ; is used by `insert-char'
-(hel-cache-input register-read-with-preview)
-(hel-cache-input hel-surround-read-tag)
-
 ;;; Commands that don't work with multiple-cursors
 
 (hel-set-unsupported-command 'isearch-forward)
@@ -823,7 +814,7 @@ field widgets (like `Custom-mode' or `notmuch-hello-mode')."
 
 ;;;; consult
 
-(hel-cache-input consult--read)
+(hel-remember-reader-results consult--read)
 
 (hel-set-multiple-cursors-command 'consult-yank-pop)
 
