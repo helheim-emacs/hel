@@ -17,93 +17,108 @@
 
 (defun hel-surround-tests--check (cases)
   "Check CASES, a list of (MODE TEXT COMMAND EXPECTED).
-COMMAND is a selection function or a key sequence.
+COMMAND is a key sequence.
 EXPECTED is the text that COMMAND selects, or nil when COMMAND finds no
 pair and leaves the selection as it is."
   (pcase-dolist (`(,mode ,text ,command ,expected) cases)
     (ert-info ((format "%S in %S" command text))
       (hel-test-with mode text
         (let ((before (hel-selection)))
-          (if (stringp command)
-              (hel-test-press! command)
-            (funcall command 1))
+          (hel-test-press! command)
           (if expected
               (should (equal (hel-test-selection) expected))
             (should (equal (hel-selection) before))))))))
 
+(ert-deftest hel-surround-selection-bindings ()
+  "Surround selection keys select inside or around their pair."
+  (pcase-dolist (`(,text ,keys ,inner ,around)
+                 '(("( fo|o )" "()b" "foo" "( foo )")
+                   ("[ fo|o ]" "[]" "foo" "[ foo ]")
+                   ("{ fo|o }" "{}" "foo" "{ foo }")
+                   ("< fo|o >" "<>" "foo" "< foo >")
+                   ("\"fo|o\"" "\"" "foo" "\"foo\"")
+                   ("'fo|o'" "'" "foo" "'foo'")
+                   ("`fo|o`" "`" "foo" "`foo`")))
+    (-each (string-to-list keys)
+      (lambda (key)
+        (hel-surround-tests--check
+         (list (list 'text-mode text (format "m %c" key) inner)
+               (list 'text-mode text (format "m i %c" key) inner)
+               (list 'text-mode text (format "m a %c" key) around)))))))
+
 (ert-deftest hel-surround-quoted ()
   "`mi\"' and `ma\"' in code, in a string and in a comment."
   (hel-surround-tests--check
-   '((emacs-lisp-mode "(foo \"a|b\" c)" hel-mark-inner-double-quoted "ab")
-     (emacs-lisp-mode "(foo \"a|b\" c)" hel-mark-a-double-quoted "\"ab\"")
-     (emacs-lisp-mode ";; say \"o|ne\" end\n" hel-mark-inner-double-quoted "one")
-     (emacs-lisp-mode ";; say \"o|ne\" end\n" hel-mark-a-double-quoted "\"one\"")
-     (emacs-lisp-mode "(foo) a|b\n" hel-mark-inner-double-quoted nil))))
+   '((emacs-lisp-mode "(foo \"a|b\" c)" "m i \"" "ab")
+     (emacs-lisp-mode "(foo \"a|b\" c)" "m a \"" "\"ab\"")
+     (emacs-lisp-mode ";; say \"o|ne\" end\n" "m i \"" "one")
+     (emacs-lisp-mode ";; say \"o|ne\" end\n" "m a \"" "\"one\"")
+     (emacs-lisp-mode "(foo) a|b\n" "m i \"" nil))))
 
 (ert-deftest hel-surround-brackets ()
   "`mi(' and `ma(' in code, in a string and in a comment."
   (hel-surround-tests--check
-   '((emacs-lisp-mode "(a (b|) c)" hel-mark-inner-paren "b")
-     (emacs-lisp-mode "(a (b|) c)" hel-mark-a-paren "(b)")
-     (emacs-lisp-mode "(foo \"a|b\" c)" hel-mark-inner-paren "foo \"ab\" c")
-     (emacs-lisp-mode "(foo \"a|b\" c)" hel-mark-a-paren "(foo \"ab\" c)")
-     (emacs-lisp-mode ";; (a| b) end\n" hel-mark-inner-paren "a b")
-     (emacs-lisp-mode ";; (a| b) end\n" hel-mark-a-paren "(a b)")
+   '((emacs-lisp-mode "(a (b|) c)" "m i (" "b")
+     (emacs-lisp-mode "(a (b|) c)" "m a (" "(b)")
+     (emacs-lisp-mode "(foo \"a|b\" c)" "m i (" "foo \"ab\" c")
+     (emacs-lisp-mode "(foo \"a|b\" c)" "m a (" "(foo \"ab\" c)")
+     (emacs-lisp-mode ";; (a| b) end\n" "m i (" "a b")
+     (emacs-lisp-mode ";; (a| b) end\n" "m a (" "(a b)")
      ;; At the end of an inline comment, search the surrounding code.
-     (emacs-lisp-mode "(x ;; b|\n y)" hel-mark-a-paren "(x ;; b\n y)")
-     (emacs-lisp-mode "(foo ;; (x)|\n 1)" hel-mark-a-paren "(foo ;; (x)\n 1)"))))
+     (emacs-lisp-mode "(x ;; b|\n y)" "m a (" "(x ;; b\n y)")
+     (emacs-lisp-mode "(foo ;; (x)|\n 1)" "m a (" "(foo ;; (x)\n 1)"))))
 
 (ert-deftest hel-surround-comment-limits ()
   "A comment of several lines is the limit of the search inside it."
   (hel-surround-tests--check
    '(;; The pair spans two lines of a run.
      (emacs-lisp-mode ";; say \"o|ne\n;; two\" end\n"
-                      hel-mark-inner-double-quoted "one\n;; two")
+                      "m i \"" "one\n;; two")
      (emacs-lisp-mode ";; say \"o|ne\n;; two\" end\n"
-                      hel-mark-a-double-quoted "\"one\n;; two\"")
+                      "m a \"" "\"one\n;; two\"")
      (emacs-lisp-mode ";; (a|\n;; b) end\n"
-                      hel-mark-a-paren "(a\n;; b)")
+                      "m a (" "(a\n;; b)")
      ;; The newline belongs to the run, but not to the pair ending before it.
-     (emacs-lisp-mode ";; (a b)|\n;; c\n" hel-mark-a-paren nil)
-     (emacs-lisp-mode ";; (a b|)\n;; c\n" hel-mark-a-paren "(a b)")
+     (emacs-lisp-mode ";; (a b)|\n;; c\n" "m a (" nil)
+     (emacs-lisp-mode ";; (a b|)\n;; c\n" "m a (" "(a b)")
      ;; A blank line ends a run.
      (emacs-lisp-mode ";; \"o|ne\n\n;; two\" end\n"
-                      hel-mark-inner-double-quoted nil))))
+                      "m i \"" nil))))
 
 (ert-deftest hel-surround-comment-needs-point-inside ()
   "A run limits the search only when the run itself holds point."
   (hel-surround-tests--check
    '(;; Point on the code right after a run, at the end edge of the run.
-     (emacs-lisp-mode ";; (a)\n|(b)\n" hel-mark-a-paren "(b)")
+     (emacs-lisp-mode ";; (a)\n|(b)\n" "m a (" "(b)")
      ;; Point on a blank line in the gap after a run.
-     (emacs-lisp-mode ";; (a)\n\n|\n;; (c)\n" hel-mark-a-paren nil))))
+     (emacs-lisp-mode ";; (a)\n\n|\n;; (c)\n" "m a (" nil))))
 
 (ert-deftest hel-surround-pair-contains-cursor-char ()
   "Section \"Finding a pair\": a pair holds both delimiters but no gap."
   (hel-surround-tests--check
-   '((emacs-lisp-mode "(progn (foo|) (bar))" hel-mark-a-paren "(foo)")
-     (emacs-lisp-mode "(progn (foo)| (bar))" hel-mark-a-paren "(progn (foo) (bar))")
-     (emacs-lisp-mode "(progn (foo) |(bar))" hel-mark-a-paren "(bar)")
-     (emacs-lisp-mode "(progn (foo)|(bar))" hel-mark-a-paren "(bar)")
-     (emacs-lisp-mode "(progn (foo)|)" hel-mark-a-paren "(progn (foo))")
-     (emacs-lisp-mode "(a)|(" hel-mark-a-paren nil))))
+   '((emacs-lisp-mode "(progn (foo|) (bar))" "m a (" "(foo)")
+     (emacs-lisp-mode "(progn (foo)| (bar))" "m a (" "(progn (foo) (bar))")
+     (emacs-lisp-mode "(progn (foo) |(bar))" "m a (" "(bar)")
+     (emacs-lisp-mode "(progn (foo)|(bar))" "m a (" "(bar)")
+     (emacs-lisp-mode "(progn (foo)|)" "m a (" "(progn (foo))")
+     (emacs-lisp-mode "(a)|(" "m a (" nil))))
 
 (ert-deftest hel-surround-backtick-before-double-quote ()
   "A backtick pair ends before the double quote in either case."
   (hel-surround-tests--check
-   '((fundamental-mode "`a`|\"b" hel-mark-a-back-quoted nil)
-     (fundamental-mode "`a`|\"b\"" hel-mark-a-back-quoted nil))))
+   '((fundamental-mode "`a`|\"b" "m a `" nil)
+     (fundamental-mode "`a`|\"b\"" "m a `" nil))))
 
 (ert-deftest hel-surround-unmatched-bracket-in-string-or-comment ()
   "A bracket without its pair inside a string or a comment does not pair
 up with a bracket outside: the search finds the pair around the string
 or the comment."
   (hel-surround-tests--check
-   '((emacs-lisp-mode "(foo \"(|\" 1)" hel-mark-a-paren "(foo \"(\" 1)")
-     (emacs-lisp-mode "(foo \"(\"| 1)" hel-mark-a-paren "(foo \"(\" 1)")
-     (emacs-lisp-mode "(foo \")|\" 1)" hel-mark-a-paren "(foo \")\" 1)")
-     (emacs-lisp-mode "(foo ;; (|\n 1)" hel-mark-a-paren "(foo ;; (\n 1)")
-     (c-mode "f(a, \"[|\", b);" hel-mark-inner-paren "a, \"[\", b"))))
+   '((emacs-lisp-mode "(foo \"(|\" 1)" "m a (" "(foo \"(\" 1)")
+     (emacs-lisp-mode "(foo \"(\"| 1)" "m a (" "(foo \"(\" 1)")
+     (emacs-lisp-mode "(foo \")|\" 1)" "m a (" "(foo \")\" 1)")
+     (emacs-lisp-mode "(foo ;; (|\n 1)" "m a (" "(foo ;; (\n 1)")
+     (c-mode "f(a, \"[|\", b);" "m i (" "a, \"[\", b"))))
 
 ;;; The laws of the pair producers
 
@@ -137,9 +152,9 @@ outer bounds must return a larger pair or nil, so outward traversal advances."
 the start of the paragraph, so the apostrophe of the first paragraph does
 not break the pair of the second."
   (hel-surround-tests--check
-   '((text-mode "don't\n\nsay 'h|i' end" hel-mark-inner-single-quoted "hi")
-     (text-mode "don't\n\nsay 'hi|' end" hel-mark-a-single-quoted "'hi'")
-     (text-mode "say 'h|i' end" hel-mark-inner-single-quoted "hi"))))
+   '((text-mode "don't\n\nsay 'h|i' end" "m i '" "hi")
+     (text-mode "don't\n\nsay 'hi|' end" "m a '" "'hi'")
+     (text-mode "say 'h|i' end" "m i '" "hi"))))
 
 (ert-deftest hel-angle-brackets-pair-up-in-the-paragraph ()
   "Section \"Finding a pair\": where the syntax table does not make `<' and `>'
@@ -338,7 +353,7 @@ so a pair does not cross a blank line in a buffer without defuns."
 (ert-deftest hel-surround-quote-group-respects-context ()
   (hel-surround-tests--check
    '((text-mode "“fo|o\n\nbar”" "m i q" nil)
-     (text-mode "“fo|o”" hel-mark-inner-double-quoted nil)
+     (text-mode "“fo|o”" "m i \"" nil)
      (org-mode "Read «fo|o» here.\n" "m i q" "foo")
      (emacs-lisp-mode ";; say “fo|o”\n" "m i q" "foo")
      (emacs-lisp-mode "\"say “fo|o”\"" "m i q" "foo")
@@ -508,18 +523,18 @@ finds the pair."
   (hel-test-with #'python-ts-mode "a = \"\"\"bar\"\"\"\n"
     (skip-unless (hel-treesit-text-objects-p (point))))
   (hel-surround-tests--check
-   '((python-ts-mode "a = |\"\"\"bar\"\"\"\n" hel-mark-inner-double-quoted "bar")
-     (python-ts-mode "a = \"\"\"bar\"\"|\"\n" hel-mark-inner-double-quoted "bar")
-     (python-ts-mode "a = \"\"\"bar\"\"\"|\n" hel-mark-inner-double-quoted nil)
-     (python-ts-mode "a = \"\"\"b|ar\"\"\"\n" hel-mark-a-double-quoted
+   '((python-ts-mode "a = |\"\"\"bar\"\"\"\n" "m i \"" "bar")
+     (python-ts-mode "a = \"\"\"bar\"\"|\"\n" "m i \"" "bar")
+     (python-ts-mode "a = \"\"\"bar\"\"\"|\n" "m i \"" nil)
+     (python-ts-mode "a = \"\"\"b|ar\"\"\"\n" "m a \""
                      "\"\"\"bar\"\"\"")
-     (python-ts-mode "a = f\"b|ar\"\n" hel-mark-a-double-quoted "f\"bar\"")
-     (python-ts-mode "a = \"|\"\n" hel-mark-a-double-quoted "\"\"")
-     (python-ts-mode "a = \"\"|\n" hel-mark-a-double-quoted nil)
+     (python-ts-mode "a = f\"b|ar\"\n" "m a \"" "f\"bar\"")
+     (python-ts-mode "a = \"|\"\n" "m a \"" "\"\"")
+     (python-ts-mode "a = \"\"|\n" "m a \"" nil)
      ;; The string of another mark, and a comment.
-     (python-ts-mode "a = 'b|ar'\n" hel-mark-inner-double-quoted nil)
-     (python-ts-mode "a = \"it|'s\"\n" hel-mark-inner-single-quoted nil)
-     (python-ts-mode "# say \"o|ne\"\n" hel-mark-inner-double-quoted "one"))))
+     (python-ts-mode "a = 'b|ar'\n" "m i \"" nil)
+     (python-ts-mode "a = \"it|'s\"\n" "m i '" nil)
+     (python-ts-mode "# say \"o|ne\"\n" "m i \"" "one"))))
 
 (ert-deftest hel-surround-quote-group-keeps-raw-string-delimiters ()
   (skip-unless (<= 31 emacs-major-version))

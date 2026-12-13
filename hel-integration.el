@@ -714,22 +714,8 @@ a table separates words."
                  `((nil . ,regexp) . ignore)))
   (let ((regexp (eval-when-compile
                   (regexp-opt (-map #'symbol-name
-                                    '(hel-mark-a-surround
-                                      hel-mark-a-paren
-                                      hel-mark-a-bracket
-                                      hel-mark-a-curly
-                                      hel-mark-an-angle
-                                      hel-mark-a-double-quoted
-                                      hel-mark-a-single-quoted
-                                      hel-mark-a-back-quoted
-                                      hel-mark-inner-surround
-                                      hel-mark-inner-paren
-                                      hel-mark-inner-bracket
-                                      hel-mark-inner-curly
-                                      hel-mark-inner-angle
-                                      hel-mark-inner-double-quoted
-                                      hel-mark-inner-single-quoted
-                                      hel-mark-inner-back-quoted))))))
+                                    '(hel-mark-around-surround
+                                      hel-mark-inner-surround))))))
     (add-to-list 'which-key-replacement-alist
                  `((nil . ,regexp) . ignore))))
 

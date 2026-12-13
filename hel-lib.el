@@ -350,46 +350,7 @@ after all elements whose key equals VALUE. VECTOR must be sorted by KEY
 in ascending order. Return (length VECTOR) when there is no such index."
   (hel-partition-index vector (lambda (x) (< value (funcall key x)))))
 
-;;; Search
-
-(defun hel-match-bounds-at (string pos &optional limits regexp?)
-  "Return the bounds of a STRING match containing the char at POS, or nil.
-STRING is literal text, or a regexp pattern when REGEXP? is non-nil.
-The result is a (BEGIN . END) pair; empty matches are rejected.
-LIMITS is a (BEGIN . END) pair within which the whole match must fit,
-or nil for the accessible buffer.
-
-When REGEXP? is non-nil this function modifies the match data
-that `match-beginning', `match-end' and `match-data' access."
-  (unless limits
-    (setq limits (cons (point-min) (point-max))))
-  (when (hel-char-in-range-p pos limits)
-    (save-excursion
-      (-let [(begin . end) limits]
-        (goto-char pos)
-        (if regexp?
-            (progn
-              (goto-char begin)
-              ;; Search forward so a variable-length regexp is not truncated
-              ;; at POS, as it would be in a backward search from POS.
-              (cl-loop for match = (when (and (< (point) end)
-                                              (re-search-forward string end t)
-                                              (< (match-beginning 0) (match-end 0)))
-                                     (cons (match-beginning 0) (match-end 0)))
-                       while (and match (<= (car match) pos))
-                       when (hel-char-in-range-p pos match)
-                       return match))
-          (let ((len (length string)))
-            (->> (number-sequence (max begin (1+ (- pos len)))
-                                  pos)
-                 (-some (lambda (start)
-                          (when (and (<= (+ start len) end)
-                                     (string-equal
-                                      (buffer-substring-no-properties start (+ start len))
-                                      string))
-                            (cons start (+ start len))))))))))))
-
-;;; Selection object
+;;; Selection
 ;;
 ;; Emacs represents the selection with two positions, `point' and the `mark',
 ;; and a switch, `mark-active', that indicates whether the text between them is

@@ -959,7 +959,7 @@ replace the selection, as without `v'."
     (hel-test-run #'hel-mark-word)
     (should (equal (hel-test-render) "foo ^bar| baz\n")))
   (hel-node-tests--with-v #'emacs-lisp-mode "|(a b^ c)\n"
-    (hel-test-run #'hel-mark-inner-paren)
+    (hel-test-press! "mi(")
     (should (equal (hel-test-render) "(^a b c|)\n"))))
 
 (ert-deftest hel-expand-point-at-start ()

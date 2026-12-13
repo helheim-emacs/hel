@@ -289,143 +289,141 @@ use it."
 ;;;; Mark commands
 
 (hel-keymap-global-set :state 'normal
-  "m w"   #'hel-mark-word
-  "m i w" #'hel-mark-word
-  "m a w" #'hel-mark-around-word
-  "m W"   #'hel-mark-WORD
-  "m i W" #'hel-mark-WORD
-  "m a W" #'hel-mark-around-WORD
+  "m w"    #'hel-mark-word
+  "m i w"  #'hel-mark-word
+  "m a w"  #'hel-mark-around-word
+  "m W"    #'hel-mark-WORD
+  "m i W"  #'hel-mark-WORD
+  "m a W"  #'hel-mark-around-WORD
   ;; sentence
-  "m ."   #'hel-mark-sentence
-  "m i ." #'hel-mark-sentence
-  "m a ." #'hel-mark-around-sentence
-  "m i s" #'hel-mark-sentence
-  "m a s" #'hel-mark-around-sentence
+  "m ."    #'hel-mark-sentence
+  "m i ."  #'hel-mark-sentence
+  "m a ."  #'hel-mark-around-sentence
+  "m i s"  #'hel-mark-sentence
+  "m a s"  #'hel-mark-around-sentence
   ;; paragraph
-  "m p"   #'hel-mark-paragraph
-  "m i p" #'hel-mark-paragraph
-  "m a p" #'hel-mark-around-paragraph
+  "m p"    #'hel-mark-paragraph
+  "m i p"  #'hel-mark-paragraph
+  "m a p"  #'hel-mark-around-paragraph
 
-  "m \""   #'hel-mark-inner-double-quoted
-  "m i \"" #'hel-mark-inner-double-quoted
-  "m a \"" #'hel-mark-a-double-quoted
-  "m '"    #'hel-mark-inner-single-quoted
-  "m i '"  #'hel-mark-inner-single-quoted
-  "m a '"  #'hel-mark-a-single-quoted
-  "m `"    #'hel-mark-inner-back-quoted
-  "m i `"  #'hel-mark-inner-back-quoted
-  "m a `"  #'hel-mark-a-back-quoted
+  "m b"    #'hel-mark-inner-surround
+  "m q"    #'hel-mark-inner-surround
 
-  "m ("   #'hel-mark-inner-paren
-  "m )"   #'hel-mark-inner-paren
-  "m i (" #'hel-mark-inner-paren
-  "m i )" #'hel-mark-inner-paren
-  "m a (" #'hel-mark-a-paren
-  "m a )" #'hel-mark-a-paren
+  "m \""   #'hel-mark-inner-surround
+  "m '"    #'hel-mark-inner-surround
+  "m `"    #'hel-mark-inner-surround
+  "m ("    #'hel-mark-inner-surround
+  "m )"    #'hel-mark-inner-surround
+  "m ["    #'hel-mark-inner-surround
+  "m ]"    #'hel-mark-inner-surround
+  "m {"    #'hel-mark-inner-surround
+  "m }"    #'hel-mark-inner-surround
+  "m <"    #'hel-mark-inner-surround
+  "m >"    #'hel-mark-inner-surround
+  "m !"    #'hel-mark-inner-surround
+  "m @"    #'hel-mark-inner-surround
+  "m #"    #'hel-mark-inner-surround
+  "m $"    #'hel-mark-inner-surround
+  "m %"    #'hel-mark-inner-surround
+  "m ^"    #'hel-mark-inner-surround
+  "m &"    #'hel-mark-inner-surround
+  "m *"    #'hel-mark-inner-surround
+  "m ~"    #'hel-mark-inner-surround
+  "m ="    #'hel-mark-inner-surround
+  "m _"    #'hel-mark-inner-surround
+  "m ,"    #'hel-mark-inner-surround
 
-  "m ["   #'hel-mark-inner-bracket
-  "m ]"   #'hel-mark-inner-bracket
-  "m i [" #'hel-mark-inner-bracket
-  "m i ]" #'hel-mark-inner-bracket
-  "m a [" #'hel-mark-a-bracket
-  "m a ]" #'hel-mark-a-bracket
+  "m i m"  #'hel-mark-inner-surround
+  "m i b"  #'hel-mark-inner-surround
+  "m i q"  #'hel-mark-inner-surround
 
-  "m {"   #'hel-mark-inner-curly
-  "m }"   #'hel-mark-inner-curly
-  "m i {" #'hel-mark-inner-curly
-  "m i }" #'hel-mark-inner-curly
-  "m a {" #'hel-mark-a-curly
-  "m a }" #'hel-mark-a-curly
+  "m i \"" #'hel-mark-inner-surround
+  "m i '"  #'hel-mark-inner-surround
+  "m i `"  #'hel-mark-inner-surround
+  "m i ("  #'hel-mark-inner-surround
+  "m i )"  #'hel-mark-inner-surround
+  "m i ["  #'hel-mark-inner-surround
+  "m i ]"  #'hel-mark-inner-surround
+  "m i {"  #'hel-mark-inner-surround
+  "m i }"  #'hel-mark-inner-surround
+  "m i <"  #'hel-mark-inner-surround
+  "m i >"  #'hel-mark-inner-surround
+  "m i !"  #'hel-mark-inner-surround
+  "m i @"  #'hel-mark-inner-surround
+  "m i #"  #'hel-mark-inner-surround
+  "m i $"  #'hel-mark-inner-surround
+  "m i %"  #'hel-mark-inner-surround
+  "m i ^"  #'hel-mark-inner-surround
+  "m i &"  #'hel-mark-inner-surround
+  "m i *"  #'hel-mark-inner-surround
+  "m i ~"  #'hel-mark-inner-surround
+  "m i ="  #'hel-mark-inner-surround
+  "m i _"  #'hel-mark-inner-surround
+  "m i ,"  #'hel-mark-inner-surround
 
-  "m <"   #'hel-mark-inner-angle
-  "m >"   #'hel-mark-inner-angle
-  "m i <" #'hel-mark-inner-angle
-  "m i >" #'hel-mark-inner-angle
-  "m a <" #'hel-mark-an-angle
-  "m a >" #'hel-mark-an-angle
+  "m a m"  #'hel-mark-around-surround
+  "m a b"  #'hel-mark-around-surround
+  "m a q"  #'hel-mark-around-surround
 
-  "m b"   #'hel-mark-inner-closest-pair
-  "m i b" #'hel-mark-inner-closest-pair
-  "m a b" #'hel-mark-around-closest-pair
+  "m a \"" #'hel-mark-around-surround
+  "m a '"  #'hel-mark-around-surround
+  "m a `"  #'hel-mark-around-surround
+  "m a ("  #'hel-mark-around-surround
+  "m a )"  #'hel-mark-around-surround
+  "m a ["  #'hel-mark-around-surround
+  "m a ]"  #'hel-mark-around-surround
+  "m a {"  #'hel-mark-around-surround
+  "m a }"  #'hel-mark-around-surround
+  "m a <"  #'hel-mark-around-surround
+  "m a >"  #'hel-mark-around-surround
+  "m a !"  #'hel-mark-around-surround
+  "m a @"  #'hel-mark-around-surround
+  "m a #"  #'hel-mark-around-surround
+  "m a $"  #'hel-mark-around-surround
+  "m a %"  #'hel-mark-around-surround
+  "m a ^"  #'hel-mark-around-surround
+  "m a &"  #'hel-mark-around-surround
+  "m a *"  #'hel-mark-around-surround
+  "m a ~"  #'hel-mark-around-surround
+  "m a ="  #'hel-mark-around-surround
+  "m a _"  #'hel-mark-around-surround
+  "m a ,"  #'hel-mark-around-surround
 
-  "m i m" #'hel-mark-inner-surround
-  "m a m" #'hel-mark-a-surround
+  "m -"    #'hel-m-negative-argument
+  "m 0"    #'hel-m-digit-argument
+  "m 1"    #'hel-m-digit-argument
+  "m 2"    #'hel-m-digit-argument
+  "m 3"    #'hel-m-digit-argument
+  "m 4"    #'hel-m-digit-argument
+  "m 5"    #'hel-m-digit-argument
+  "m 6"    #'hel-m-digit-argument
+  "m 7"    #'hel-m-digit-argument
+  "m 8"    #'hel-m-digit-argument
+  "m 9"    #'hel-m-digit-argument
 
-  "m q"   #'hel-mark-inner-surround
-  "m i q" #'hel-mark-inner-surround
-  "m a q" #'hel-mark-a-surround
+  "m i -"  #'hel-mi-negative-argument
+  "m i 0"  #'hel-mi-digit-argument
+  "m i 1"  #'hel-mi-digit-argument
+  "m i 2"  #'hel-mi-digit-argument
+  "m i 3"  #'hel-mi-digit-argument
+  "m i 4"  #'hel-mi-digit-argument
+  "m i 5"  #'hel-mi-digit-argument
+  "m i 6"  #'hel-mi-digit-argument
+  "m i 7"  #'hel-mi-digit-argument
+  "m i 8"  #'hel-mi-digit-argument
+  "m i 9"  #'hel-mi-digit-argument
 
-  "m !"   #'hel-mark-inner-surround
-  "m @"   #'hel-mark-inner-surround
-  "m #"   #'hel-mark-inner-surround
-  "m $"   #'hel-mark-inner-surround
-  "m %"   #'hel-mark-inner-surround
-  "m ^"   #'hel-mark-inner-surround
-  "m &"   #'hel-mark-inner-surround
-  "m *"   #'hel-mark-inner-surround
-  "m ~"   #'hel-mark-inner-surround
-  "m ="   #'hel-mark-inner-surround
-  "m _"   #'hel-mark-inner-surround
-
-  "m i !" #'hel-mark-inner-surround
-  "m i @" #'hel-mark-inner-surround
-  "m i #" #'hel-mark-inner-surround
-  "m i $" #'hel-mark-inner-surround
-  "m i %" #'hel-mark-inner-surround
-  "m i ^" #'hel-mark-inner-surround
-  "m i &" #'hel-mark-inner-surround
-  "m i *" #'hel-mark-inner-surround
-  "m i ~" #'hel-mark-inner-surround
-  "m i =" #'hel-mark-inner-surround
-  "m i _" #'hel-mark-inner-surround
-
-  "m a !" #'hel-mark-a-surround
-  "m a @" #'hel-mark-a-surround
-  "m a #" #'hel-mark-a-surround
-  "m a $" #'hel-mark-a-surround
-  "m a %" #'hel-mark-a-surround
-  "m a ^" #'hel-mark-a-surround
-  "m a &" #'hel-mark-a-surround
-  "m a *" #'hel-mark-a-surround
-  "m a ~" #'hel-mark-a-surround
-  "m a =" #'hel-mark-a-surround
-  "m a _" #'hel-mark-a-surround
-
-  "m -"   #'hel-m-negative-argument
-  "m 0"   #'hel-m-digit-argument
-  "m 1"   #'hel-m-digit-argument
-  "m 2"   #'hel-m-digit-argument
-  "m 3"   #'hel-m-digit-argument
-  "m 4"   #'hel-m-digit-argument
-  "m 5"   #'hel-m-digit-argument
-  "m 6"   #'hel-m-digit-argument
-  "m 7"   #'hel-m-digit-argument
-  "m 8"   #'hel-m-digit-argument
-  "m 9"   #'hel-m-digit-argument
-
-  "m i -" #'hel-mi-negative-argument
-  "m i 0" #'hel-mi-digit-argument
-  "m i 1" #'hel-mi-digit-argument
-  "m i 2" #'hel-mi-digit-argument
-  "m i 3" #'hel-mi-digit-argument
-  "m i 4" #'hel-mi-digit-argument
-  "m i 5" #'hel-mi-digit-argument
-  "m i 6" #'hel-mi-digit-argument
-  "m i 7" #'hel-mi-digit-argument
-  "m i 8" #'hel-mi-digit-argument
-  "m i 9" #'hel-mi-digit-argument
-
-  "m a -" #'hel-ma-negative-argument
-  "m a 0" #'hel-ma-digit-argument
-  "m a 1" #'hel-ma-digit-argument
-  "m a 2" #'hel-ma-digit-argument
-  "m a 3" #'hel-ma-digit-argument
-  "m a 4" #'hel-ma-digit-argument
-  "m a 5" #'hel-ma-digit-argument
-  "m a 6" #'hel-ma-digit-argument
-  "m a 7" #'hel-ma-digit-argument
-  "m a 8" #'hel-ma-digit-argument
-  "m a 9" #'hel-ma-digit-argument)
+  "m a -"  #'hel-ma-negative-argument
+  "m a 0"  #'hel-ma-digit-argument
+  "m a 1"  #'hel-ma-digit-argument
+  "m a 2"  #'hel-ma-digit-argument
+  "m a 3"  #'hel-ma-digit-argument
+  "m a 4"  #'hel-ma-digit-argument
+  "m a 5"  #'hel-ma-digit-argument
+  "m a 6"  #'hel-ma-digit-argument
+  "m a 7"  #'hel-ma-digit-argument
+  "m a 8"  #'hel-ma-digit-argument
+  "m a 9"  #'hel-ma-digit-argument)
 
 ;;; Emacs state
 

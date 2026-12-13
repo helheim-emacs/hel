@@ -28,16 +28,16 @@
 ;; Pairs of delimiters: brackets, quotes, HTML tags and any two strings.
 ;;
 ;; A pair is a value, `hel-surround-pair': the start and the end of the opening
-;; delimiter and of the closing one. A *pair producer* finds the pairs
-;; of one or more kinds of delimiter. The producer finds the smallest pair
-;; that contains and enlarges a range. Querying the result's outer bounds
-;; walks outward. The commands use this search to select a pair, walk outward
-;; with a count, or delete or replace the delimiters.
+;; delimiter and of the closing one. A *pair producer* finds the pairs of one or
+;; more kinds of delimiter. The producer finds the smallest pair that contains
+;; and enlarges a range. Querying the result's outer bounds walks outward.
+;; The commands use this search to select a pair, walk outward with a count,
+;; or delete or replace the delimiters.
 ;;
-;; `hel-surround-alist' gives each key an independent rule for finding
-;; a pair and for inserting its delimiters, and a rule for padding.
-;; `ms' wraps text with `hel-surround-wrap', and `md' and `mr' change a
-;; pair with `hel-surround-replace'.
+;; `hel-surround-alist' gives each key an independent rule for finding a pair
+;; and for inserting its delimiters, and a rule for padding. `ms' wraps text
+;; with `hel-surround-wrap', and `md' and `mr' change a pair with
+;; `hel-surround-replace'.
 ;;
 ;;; Code:
 
@@ -258,6 +258,42 @@ literal text. The result is a (BEGIN . END) pair."
                (search-forward string limit t dir)))
     (when (< (match-beginning 0) (match-end 0))
       (cons (match-beginning 0) (match-end 0)))))
+
+(defun hel-match-bounds-at (string pos &optional limits regexp?)
+  "Return the bounds of a STRING match containing the char at POS, or nil.
+STRING is literal text, or a regexp pattern when REGEXP? is non-nil.
+The result is a (BEGIN . END) pair; empty matches are rejected.
+LIMITS is a (BEGIN . END) pair within which the whole match must fit,
+or nil for the accessible buffer.
+
+When REGEXP? is non-nil this function modifies the match data that
+`match-beginning', `match-end' and `match-data' access."
+  (unless limits
+    (setq limits (cons (point-min) (point-max))))
+  (when (hel-char-in-range-p pos limits)
+    (save-excursion
+      (-let [(begin . end) limits]
+        (goto-char pos)
+        (if regexp?
+            (progn
+              (goto-char begin)
+              ;; Search forward so a variable-length regexp is not truncated
+              ;; at POS, as it would be in a backward search from POS.
+              (let (range)
+                (catch 'match
+                  (while (and (setq range (hel--surround-search string 1 end t))
+                              (<= (car range) pos))
+                    (when (< pos (cdr range))
+                      (throw 'match range))))))
+          (let ((len (length string)))
+            (->> (number-sequence (max begin (1+ (- pos len)))
+                                  pos)
+                 (-some (lambda (start)
+                          (when (and (<= (+ start len) end)
+                                     (string-equal
+                                      (buffer-substring-no-properties start (+ start len))
+                                      string))
+                            (cons start (+ start len))))))))))))
 
 ;;;; Syntax-aware producers
 
