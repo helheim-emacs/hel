@@ -701,17 +701,6 @@ a table separates words."
   (defvar which-key-replacement-alist)
   (add-to-list 'which-key-replacement-alist
                '(("^\\(?:C-c w\\|C-w\\) C-[a-z]" . nil) . ignore))
-  ;; Do not display keys bound to following commands in which-key popup.
-  (let ((regexp (eval-when-compile
-                  (regexp-opt (-map #'symbol-name
-                                    '(hel-m-digit-argument
-                                      hel-mi-digit-argument
-                                      hel-ma-digit-argument
-                                      hel-m-negative-argument
-                                      hel-mi-negative-argument
-                                      hel-ma-negative-argument))))))
-    (add-to-list 'which-key-replacement-alist
-                 `((nil . ,regexp) . ignore)))
   (let ((regexp (eval-when-compile
                   (regexp-opt (-map #'symbol-name
                                     '(hel-mark-around-surround

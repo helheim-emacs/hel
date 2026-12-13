@@ -214,6 +214,29 @@
     (hel-test-press! "mi(M-.")
     (should (equal (hel-test-selection) "one (two)"))))
 
+(ert-deftest hel-repeat-prefix-argument-after-prefix ()
+  "Repeat preserves a count entered after the text object prefix."
+  (hel-repeat-test-with "|one two three four five"
+    (hel-test-press! "mi2w")
+    (hel-test-goto "three")
+    (hel-test-press! "M-.")
+    (should (equal (hel-test-selection) "three four")))
+  (hel-repeat-test-with "(((|one))) (((two)))"
+    (hel-test-press! "mi2(")
+    (hel-test-goto "two")
+    (hel-test-press! "M-.")
+    (should (equal (hel-test-selection) "(two)"))))
+
+(ert-deftest hel-repeat-prefix-argument-multiple-cursors ()
+  "All cursors share the count entered after the text object prefix."
+  (hel-repeat-test-with "|one two three four\nfive six seven eight"
+    (hel-test-add-secondary-cursor (save-excursion (forward-line 1) (point)))
+    (hel-test-press! "mi2w")
+    (should (equal (hel-test-selections) '("one two" "five six")))
+    (hel-test-press! "M-.")
+    (should (equal (hel-test-selections)
+                   '("one two three four" "five six seven eight")))))
+
 (ert-deftest hel-repeat-edit-variants ()
   (dolist (case '(("gU" "ONE TWO") ("gu" "one two") ("~" "one two")
                   ("d" " ")))

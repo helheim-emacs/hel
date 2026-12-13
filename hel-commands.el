@@ -1378,50 +1378,6 @@ Return the text that was there."
           (hel-delete-secondary-cursor cursor)
         (hel-create-secondary-selection (hel-char-range pos))))))
 
-;;;; Digit arguments
-
-(hel-define-command hel-m-digit-argument (arg)
-  "Like `digit-argument' but keep `m' prefix key active."
-  :multiple-cursors nil
-  (interactive "P")
-  (digit-argument arg)
-  (set-transient-map (keymap-lookup nil "m")))
-
-(hel-define-command hel-m-negative-argument (arg)
-  "Like `negative-argument' but keep `m' prefix key active."
-  :multiple-cursors nil
-  (interactive "P")
-  (negative-argument arg)
-  (set-transient-map (keymap-lookup nil "m")))
-
-(hel-define-command hel-mi-digit-argument (arg)
-  "Like `digit-argument' but keep `mi' prefix key active."
-  :multiple-cursors nil
-  (interactive "P")
-  (digit-argument arg)
-  (set-transient-map (keymap-lookup nil "m i")))
-
-(hel-define-command hel-mi-negative-argument (arg)
-  "Like `negative-argument' but keep `mi' prefix key active."
-  :multiple-cursors nil
-  (interactive "P")
-  (negative-argument arg)
-  (set-transient-map (keymap-lookup nil "m i")))
-
-(hel-define-command hel-ma-digit-argument (arg)
-  "Like `digit-argument' but keep `ma' prefix key active."
-  :multiple-cursors nil
-  (interactive "P")
-  (digit-argument arg)
-  (set-transient-map (keymap-lookup nil "m a")))
-
-(hel-define-command hel-ma-negative-argument (arg)
-  "Like `negative-argument' but keep `ma' prefix key active."
-  :multiple-cursors nil
-  (interactive "P")
-  (negative-argument arg)
-  (set-transient-map (keymap-lookup nil "m a")))
-
 ;;;; Text objects
 ;;
 ;; Each text object has four commands. `mi' selects COUNT things at the

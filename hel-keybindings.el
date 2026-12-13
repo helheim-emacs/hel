@@ -389,41 +389,41 @@ use it."
   "m a _"  #'hel-mark-around-surround
   "m a ,"  #'hel-mark-around-surround
 
-  "m -"    #'hel-m-negative-argument
-  "m 0"    #'hel-m-digit-argument
-  "m 1"    #'hel-m-digit-argument
-  "m 2"    #'hel-m-digit-argument
-  "m 3"    #'hel-m-digit-argument
-  "m 4"    #'hel-m-digit-argument
-  "m 5"    #'hel-m-digit-argument
-  "m 6"    #'hel-m-digit-argument
-  "m 7"    #'hel-m-digit-argument
-  "m 8"    #'hel-m-digit-argument
-  "m 9"    #'hel-m-digit-argument
+  "m -"    #'negative-argument
+  "m 0"    #'digit-argument
+  "m 1"    #'digit-argument
+  "m 2"    #'digit-argument
+  "m 3"    #'digit-argument
+  "m 4"    #'digit-argument
+  "m 5"    #'digit-argument
+  "m 6"    #'digit-argument
+  "m 7"    #'digit-argument
+  "m 8"    #'digit-argument
+  "m 9"    #'digit-argument
 
-  "m i -"  #'hel-mi-negative-argument
-  "m i 0"  #'hel-mi-digit-argument
-  "m i 1"  #'hel-mi-digit-argument
-  "m i 2"  #'hel-mi-digit-argument
-  "m i 3"  #'hel-mi-digit-argument
-  "m i 4"  #'hel-mi-digit-argument
-  "m i 5"  #'hel-mi-digit-argument
-  "m i 6"  #'hel-mi-digit-argument
-  "m i 7"  #'hel-mi-digit-argument
-  "m i 8"  #'hel-mi-digit-argument
-  "m i 9"  #'hel-mi-digit-argument
+  "m i -"  #'negative-argument
+  "m i 0"  #'digit-argument
+  "m i 1"  #'digit-argument
+  "m i 2"  #'digit-argument
+  "m i 3"  #'digit-argument
+  "m i 4"  #'digit-argument
+  "m i 5"  #'digit-argument
+  "m i 6"  #'digit-argument
+  "m i 7"  #'digit-argument
+  "m i 8"  #'digit-argument
+  "m i 9"  #'digit-argument
 
-  "m a -"  #'hel-ma-negative-argument
-  "m a 0"  #'hel-ma-digit-argument
-  "m a 1"  #'hel-ma-digit-argument
-  "m a 2"  #'hel-ma-digit-argument
-  "m a 3"  #'hel-ma-digit-argument
-  "m a 4"  #'hel-ma-digit-argument
-  "m a 5"  #'hel-ma-digit-argument
-  "m a 6"  #'hel-ma-digit-argument
-  "m a 7"  #'hel-ma-digit-argument
-  "m a 8"  #'hel-ma-digit-argument
-  "m a 9"  #'hel-ma-digit-argument)
+  "m a -"  #'negative-argument
+  "m a 0"  #'digit-argument
+  "m a 1"  #'digit-argument
+  "m a 2"  #'digit-argument
+  "m a 3"  #'digit-argument
+  "m a 4"  #'digit-argument
+  "m a 5"  #'digit-argument
+  "m a 6"  #'digit-argument
+  "m a 7"  #'digit-argument
+  "m a 8"  #'digit-argument
+  "m a 9"  #'digit-argument)
 
 ;;; Emacs state
 

@@ -71,6 +71,7 @@
         (add-hook 'post-command-hook #'hel--post-command-hook 90 t)
         (add-hook 'after-revert-hook #'hel-disable-multiple-cursors-mode 90 t)
         (add-hook 'kill-buffer-hook #'hel--repeat-discard-insert nil t)
+        (add-hook 'prefix-command-preserve-state-hook #'hel--preserve-prefix-map nil t)
         (add-hook 'after-revert-hook #'hel--repeat-discard-insert nil t)
         (setq hel-input-method current-input-method)
         (add-hook 'input-method-activate-hook #'hel-activate-input-method 90 t)
@@ -82,6 +83,7 @@
     (remove-hook 'pre-command-hook  #'hel--pre-command-hook t)
     (remove-hook 'after-revert-hook #'hel-disable-multiple-cursors-mode t)
     (remove-hook 'kill-buffer-hook #'hel--repeat-discard-insert t)
+    (remove-hook 'prefix-command-preserve-state-hook #'hel--preserve-prefix-map t)
     (remove-hook 'after-revert-hook #'hel--repeat-discard-insert t)
     (remove-hook 'input-method-activate-hook #'hel-activate-input-method t)
     (remove-hook 'input-method-deactivate-hook #'hel-deactivate-input-method t)
@@ -892,6 +894,19 @@ so different questions must have distinct prompts."
 
 (put 'hel--pre-command-hook 'permanent-local-hook t)
 (put 'hel--post-command-hook 'permanent-local-hook t)
+
+(defun hel--preserve-prefix-map ()
+  "Keep the invoking prefix keymap active through numeric arguments.
+In Normal state, when an argument command follows a prefix key, resume
+that keymap so the argument can be entered after the prefix."
+  (when-let* ((hel-normal-state)
+              (keys (this-single-command-keys))
+              ((length> keys 1))
+              (map (key-binding (substring keys 0 -1)))
+              ((keymapp map)))
+    (set-transient-map map (lambda ()
+                             (memq this-command '(digit-argument
+                                                  negative-argument))))))
 
 ;;; Running a command for every cursor
 ;;

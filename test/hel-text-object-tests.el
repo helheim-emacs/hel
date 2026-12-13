@@ -514,6 +514,61 @@ tree-sitter query."
     (hel-mark-argument-backward 1)
     (should (equal (hel-test-selection) "a"))))
 
+(ert-deftest hel-prefix-argument-placement ()
+  "Text object prefixes accept counts before or after their keys."
+  (-each '("2miw" "m2iw" "mi2w" "m2w")
+    (lambda (keys)
+      (hel-test-with #'text-mode "|one two three"
+        (hel-test-press! keys)
+        (should (equal (hel-test-selection) "one two")))))
+  (-each '("2maw" "m2aw" "ma2w")
+    (lambda (keys)
+      (hel-test-with #'text-mode "|one two three"
+        (hel-test-press! keys)
+        (should (equal (hel-test-selection) "one two ")))))
+  (-each '("-2miw" "m-2iw" "mi-2w")
+    (lambda (keys)
+      (hel-test-with #'text-mode "one |two three"
+        (hel-test-press! keys)
+        (should (equal (hel-test-render) "|one two^ three")))))
+  (-each '("mi12w" "m1i2w" "m12iw")
+    (lambda (keys)
+      (hel-test-with #'text-mode
+          (concat "|" (mapconcat #'number-to-string (number-sequence 1 13) " "))
+        (hel-test-press! keys)
+        (should (equal (hel-test-selection)
+                       (mapconcat #'number-to-string (number-sequence 1 12) " ")))))))
+
+(ert-deftest hel-prefix-argument-map-lifetime ()
+  "A text object prefix ends at its command or at cancellation."
+  (hel-test-with #'text-mode "|one two three"
+    (hel-test-press! "mi2w")
+    (hel-test-press! "d")
+    (should (equal (buffer-string) " three")))
+  (hel-test-with #'text-mode "|one two three"
+    (should (equal (hel-test-press "mi2C-g") "Quit"))
+    (hel-test-press! "d")
+    (should (equal (buffer-string) "ne two three"))))
+
+(ert-deftest hel-prefix-argument-custom-prefix ()
+  "A count preserves a prefix supplied by a buffer's local keymap."
+  (hel-test-with #'text-mode "|one two three"
+    (local-set-key (kbd "C-c z 2") #'digit-argument)
+    (local-set-key (kbd "C-c z w") #'hel-mark-word)
+    (hel-test-press! "C-c z 2 w")
+    (should (equal (hel-test-selection) "one two"))))
+
+(ert-deftest hel-prefix-argument-outside-normal-state ()
+  "Insert and Emacs states use the ordinary numeric argument bindings."
+  (-each '(hel-insert-state hel-emacs-state)
+    (lambda (state)
+      (hel-test-with #'text-mode "|"
+        (local-set-key (kbd "C-c 3") #'digit-argument)
+        (local-set-key (kbd "C-c w") #'ignore)
+        (funcall state)
+        (hel-test-press! "C-c 3 w")
+        (should (equal (buffer-string) "www"))))))
+
 (ert-deftest hel-object-count ()
   (hel-test-with #'python-ts-mode (hel-test-mark hel-to--objects "return g")
     (skip-unless (hel-treesit-text-objects-p (point)))
