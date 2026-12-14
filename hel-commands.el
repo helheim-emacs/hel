@@ -819,21 +819,16 @@ With \\[universal-argument] paste the last coppied multiple selections from the
   "Replace just-pasted text with next COUNT element from `kill-ring'."
   :multiple-cursors t
   (interactive "*p")
-  (-let* (((selection &as (begin . end) dir) (hel-selection))
-          (dir (or dir 1))
-          ;; After a paste the selection is the pasted text, so its shape
-          ;; tells how that paste shaped the text.  A paste into a gap
-          ;; leaves an empty line above the text and one below.
-          (shape (cond ((not (eq last-command 'yank))
-                        (and (hel--paste-line-p selection dir) 'line))
-                       ((not (hel-line-selection-p selection))
-                        nil)
-                       ((and (hel--empty-line-range-p (cons (1- begin) begin))
-                             (hel--empty-line-range-p (cons end (1+ end))))
-                        'gap)
-                       (t 'line)))
-          (yank-pop (or (command-remapping 'yank-pop)
-                        #'yank-pop)))
+  (let* ((selection (hel-selection))
+         (dir (or (hel-selection-direction selection) 1))
+         ;; After a paste the selection is the pasted text, so its shape
+         ;; tells how that paste shaped the text.
+         (shape (and (if (eq last-command 'yank)
+                         (hel-line-selection-p selection)
+                       (hel--paste-line-p selection dir))
+                     'line))
+         (yank-pop (or (command-remapping 'yank-pop)
+                       #'yank-pop)))
     (hel--paste-insert (lambda () (funcall-interactively yank-pop count))
                        shape dir)))
 

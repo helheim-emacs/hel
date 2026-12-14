@@ -1204,29 +1204,28 @@ which runs last, pastes into its line."
   ("a\n|\nb\n" "x" "a\n|\n^b\n")
   ("a\n|\nb\n" "x x" "a\n^\nb\n|")
   ("a\n|\nb\n" "x X" "|a\n\n^b\n")
-  ;; Paste fills the empty line from a bare cursor.  The line selection
-  ;; of the empty line is a gap: `p' and `P' put the text into it, with
-  ;; one empty line above and one below.
+  ;; Paste fills the empty line from a bare cursor.  A line selection
+  ;; pastes on separate lines, after it with `p' and before it with `P'.
   ("a\n|\nb\n" "p" "a\n^foo|\nb\n" :yank "foo\n")
   ("a\n|\nb\n" "p" "a\n^foo|\nb\n" :yank "foo")
-  ("a\n|\n^b\n" "p" "a\n\n^foo\n|\nb\n" :yank "foo\n")
-  ("a\n|\n^b\n" "p" "a\n\n^foo\n|\nb\n" :yank "foo")
+  ("a\n|\n^b\n" "p" "a\n\n^foo\n|b\n" :yank "foo\n")
+  ("a\n|\n^b\n" "p" "a\n\n^foo\n|b\n" :yank "foo")
   ("a\n|\nb\n" "P" "a\n^foo|\nb\n" :yank "foo")
-  ("a\n|\n^b\n" "P" "a\n\n^foo\n|\nb\n" :yank "foo")
-  ;; `R' replaces the gap with the text.
+  ("a\n|\n^b\n" "P" "a\n^foo\n|\nb\n" :yank "foo")
+  ;; `R' replaces the empty line with the text.
   ("a\n|\nb\n" "R" "a\n^foo|b\n" :yank "foo")
   ("a\n|\n^b\n" "R" "a\n^foo\n|b\n" :yank "foo")
-  ;; `C-p' replaces the text and keeps the gaps.
-  ("a\n|\n^b\n" "p C-p" "a\n\n^bar\n|\nb\n" :yank "bar")
-  ("a\n|\n^b\n" "p C-p" "a\n\n^bar\n|\nb\n" :yank "\nbar\n\n")
-  ;; The text loses the newlines at its ends, so each gap is one line.
-  ;; A text of only newlines changes nothing.
-  ("a\n|\n^b\n" "p" "a\n\n^foo\n|\nb\n" :yank "\n\nfoo\n\n")
-  ("a\n|\n^b\n" "P" "a\n\n^foo\n\nbar\n|\nb\n" :yank "foo\n\nbar\n")
-  ("a\n|\n^b\n" "p" "a\n|\n^b\n" :yank "\n\n")
-  ;; The empty lines at the edges of the buffer are gaps too.
-  ("|\n^b\n" "p" "\n^foo\n|\nb\n" :yank "foo")
-  ("a\n|\n^" "P" "a\n\n^foo\n|\n" :yank "foo")
+  ;; `C-p' replaces the text and keeps the line-paste shape.
+  ("a\n|\n^b\n" "p C-p" "a\n\n^bar\n|b\n" :yank "bar")
+  ("a\n|\n^b\n" "p C-p" "a\n\n^\nbar\n\n|b\n" :yank "\nbar\n\n")
+  ("a\n|\n^\nb\n" "p C-p" "a\n\n^\nbar\n\n|\nb\n" :yank "\nbar\n\n")
+  ;; Newlines in the pasted text stay as they are.
+  ("a\n|\n^b\n" "p" "a\n\n^\n\nfoo\n\n|b\n" :yank "\n\nfoo\n\n")
+  ("a\n|\n^b\n" "P" "a\n^foo\n\nbar\n|\nb\n" :yank "foo\n\nbar\n")
+  ("a\n|\n^b\n" "p" "a\n\n^\n\n|b\n" :yank "\n\n")
+  ;; The same rules apply at the edges of the buffer.
+  ("|\n^b\n" "p" "\n^foo\n|b\n" :yank "foo")
+  ("a\n|\n^" "P" "a\n^foo\n|\n" :yank "foo")
   ;; Two empty lines are whole lines, and a line of blanks is not empty.
   ("a\n|\n\nb\n" "xxp" "a\n\n\n^foo\n|b\n" :yank "foo")
   ("a\n|  \n^b\n" "p" "a\n  \n|foo\n^b\n" :yank "foo")
