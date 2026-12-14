@@ -1691,6 +1691,22 @@ which runs last, pastes into its line."
   ("^foo| bar" "msxdiv SPC class=\"box\" RET" "<div class=\"box\">^foo|</div> bar")
   ("|foo\nbar\n" "xmsxdiv RET" "<div>\n|foo\n^</div>\nbar\n"))
 
+(hel-test-table surround-newline
+  ("a^foo|b" "ms RET" "a\n^foo|\nb")
+  ("a|foo^b" "ms RET" "a\n|foo^\nb")
+  ("a^ foo |b" "ms RET" "a\n^ foo |\nb")
+  ("f|oo" "ms RET" "f\n|o\no")
+  ("a| b" "ms RET" "a\n| \nb")
+  ("|foo\nbar\n" "xms RET" "\n|foo\n^\nbar\n")
+  ("|  foo\nbar\n" "xms RET" "\n|  foo\n^\nbar\n")
+  ("|foo" "xms RET" "\n|foo\n^\n")
+  ("|\nbar\n" "xms RET" "\n|\n^\nbar\n")
+  (:mode c-mode "int main() {\n  |foo();\n}\n" "xms RET"
+         "int main() {\n\n|  foo();\n^\n}\n")
+  ("a^foo|b" "ms RET u" "a^foo|b")
+  ("a^foo|b" "ms RET ." "a\n\n^foo|\n\nb")
+  ("|foo\nbar\n" "C x ms RET" "\n¦foo\n¬\n\n|bar\n^\n"))
+
 (hel-test-table surround-delete
   ("(fo|o) bar" "md(" "fo|o bar")
   ("(fo|o) bar" "md)" "fo|o bar")

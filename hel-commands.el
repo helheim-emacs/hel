@@ -1894,6 +1894,9 @@ selection."
 Read the key, see `hel-surround-alist'. A bare cursor encloses the
 character under it.
 
+RET inserts a newline at each edge of the selection, keeping its whitespace
+and indentation. A linewise selection gains an empty line on each side.
+
 Left brackets — `(', `[', `{' — add a space between each bracket and the
 region. With a linewise selection (made with \"x\"), they put each
 bracket on a line of its own instead.
@@ -1905,9 +1908,9 @@ the spaces and the line break at the edges of the region.
 the region is wrapped in <div class=\"box\"> and </div>. With a linewise
 selection (made with %s), the tags go on lines of their own.
 
-In a programming mode the new lines are indented by the rules of the
-mode. In other modes the region keeps its indentation, and the new lines
-take the least indentation of the region."
+When brackets or tags go on separate lines, a programming mode indents
+the region and delimiters by its rules. In other modes the region keeps
+its indentation, and the delimiter lines take its least indentation."
           (propertize "m s x" 'face 'help-key-binding)
           (propertize "x" 'face 'help-key-binding))
   :multiple-cursors t
@@ -1920,7 +1923,7 @@ take the least indentation of the region."
             (padding (hel-surround--padding key))
             (linewise? (and padding
                             (hel-line-selection-p selection)))
-            ((begin . end) (if linewise?
+            ((begin . end) (if (or linewise? (= key ?\r))
                                (hel-selection-bounds selection)
                              ;; else
                              (->> selection

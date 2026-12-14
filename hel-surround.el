@@ -996,7 +996,9 @@ prefer the later member, so list order decides between duplicate matches."
     (?q  :source hel-surround-any-quote-source
          :delimiters ("\"" . "\""))
     (?x  :source hel-surround-tag-source
-         :delimiters hel-surround-read-tag :padding linewise))
+         :delimiters hel-surround-read-tag :padding linewise)
+    ;; Enter
+    (?\r :delimiters ("\n" . "\n")))
   "The delimiters, padding and pair source of each surround key.
 Each entry is (CHAR . PROPERTIES), with the following properties:
 

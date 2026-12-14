@@ -1647,6 +1647,9 @@ whitespace at the edges outside the delimiters. The selection follows the
 wrapped text and keeps its direction if it still covers more than one
 character. A selection of whitespace alone stays intact because trimming
 it would leave nothing to wrap.
+=ms RET= inserts a newline at each selection edge without trimming whitespace
+or changing indentation, so a linewise selection gains one empty line on each
+side while its text stays intact.
 =md= deletes the delimiters of a pair, and =mr= replaces them with those
 of another key. Both find the pair at the cursor character, even when
 the selection covers more than one character.
