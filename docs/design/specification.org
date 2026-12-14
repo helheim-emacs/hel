@@ -998,8 +998,10 @@ The kinds differ in three properties:
 - *A bracket at the edge of a run of non-blank characters is a fence*, as a
   line end is, for the motions over words and over WORDs: =w=, =b=, =e=, =W=,
   =B= and =E= step over it and never select it. The blanks before a fence
-  go with it, and so do the blanks after it for =w= and =W=. For =e=, =E=,
-  =b= and =B=, the blanks after the fence in the direction of the motion
+  go with it, and so do the blanks after it for =w= and =W=. Starting inside
+  those blanks, =w= and =W= first select the rest of them, so the user can
+  act on the whitespace without selecting the word beyond the fence. For =e=,
+  =E=, =b= and =B=, the blanks after the fence in the direction of the motion
   belong to the next word, as the blanks before any word do: from the =1=
   of =-1) Without=, =e= selects the space and =Without=. Fences in a row
   count as one, so =w= steps over the =)) ((= of =a)) ((b= at once. In =(defun f (&rest (n 1))=, =W= selects =defun=, =f=,

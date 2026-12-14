@@ -113,6 +113,23 @@ It skips an empty line."
                   '(hel-forward-WORD-start hel-forward-WORD-start))
                  '("^foo.bar(baz) |qux" "foo.bar(baz) ^qux|"))))
 
+(ert-deftest hel-word-motion-w-blanks-before-fence ()
+  "Section Moving to the edge of an object: blanks before a fence are a step."
+  (dolist (command '(hel-forward-word-start hel-forward-WORD-start))
+    (hel-test-with #'emacs-lisp-mode
+        "(recording-depth    |    (hel--repeat-recording-depth recording))"
+      (hel-test-run command)
+      (should (equal (hel-test-render)
+                     "(recording-depth    ^    |(hel--repeat-recording-depth recording))"))
+      (hel-test-run command)
+      (should (equal (hel-test-selection)
+                     (if (eq command 'hel-forward-word-start)
+                         "hel"
+                       "hel--repeat-recording-depth "))))
+    (hel-test-with #'emacs-lisp-mode "(foo  |   (bar baz))"
+      (hel-test-run command 2)
+      (should (equal (hel-test-render) "(foo  ^   (bar |baz))")))))
+
 ;;; e and E
 
 (ert-deftest hel-word-motion-e ()

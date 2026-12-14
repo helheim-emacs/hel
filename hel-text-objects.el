@@ -1134,7 +1134,10 @@ point over the body of one word."
           ;; As in Helix, the newlines before POS are not a step.
           (skip-chars-backward "\r\n")
         (let ((dir (if (< count 0) -1 1)))
-          (when (and (/= 0 (hel--word-skip-fence dir))
+          (when (and (not (and (< 0 dir)
+                               (eq edge :begin)
+                               (hel-blank-p (following-char))))
+                     (/= 0 (hel--word-skip-fence dir))
                      (eq edge (if (< dir 0) :begin :end)))
             ;; `e' and `b' take the blanks before the word into the step, and
             ;; the blanks after a bracket fence are those blanks. A separator
