@@ -70,8 +70,8 @@
         (add-hook 'pre-command-hook  #'hel--pre-command-hook nil t)
         (add-hook 'post-command-hook #'hel--post-command-hook 90 t)
         (add-hook 'prefix-command-preserve-state-hook #'hel--preserve-prefix-map nil t)
-        (add-hook 'kill-buffer-hook  #'hel--repeat-discard-insert nil t)
-        (add-hook 'after-revert-hook #'hel--repeat-discard-insert nil t)
+        (add-hook 'kill-buffer-hook  #'hel--repeat-discard-insert-session-recording nil t)
+        (add-hook 'after-revert-hook #'hel--repeat-discard-insert-session-recording nil t)
         (add-hook 'after-revert-hook #'hel-disable-multiple-cursors-mode nil t)
         (setq hel-input-method current-input-method)
         (add-hook 'input-method-activate-hook #'hel-activate-input-method 90 t)
@@ -82,12 +82,12 @@
     (remove-hook 'post-command-hook #'hel--post-command-hook t)
     (remove-hook 'pre-command-hook  #'hel--pre-command-hook t)
     (remove-hook 'prefix-command-preserve-state-hook #'hel--preserve-prefix-map t)
-    (remove-hook 'kill-buffer-hook  #'hel--repeat-discard-insert t)
-    (remove-hook 'after-revert-hook #'hel--repeat-discard-insert t)
+    (remove-hook 'kill-buffer-hook  #'hel--repeat-discard-insert-session-recording t)
+    (remove-hook 'after-revert-hook #'hel--repeat-discard-insert-session-recording t)
     (remove-hook 'after-revert-hook #'hel-disable-multiple-cursors-mode t)
     (remove-hook 'input-method-activate-hook #'hel-activate-input-method t)
     (remove-hook 'input-method-deactivate-hook #'hel-deactivate-input-method t)
-    (hel--repeat-discard-insert)
+    (hel--repeat-discard-insert-session-recording)
     (hel--single-undo-step-end)
     (hel-disable-multiple-cursors-mode)
     ;; Normal state hides the cursor of Emacs.
@@ -487,8 +487,8 @@ MODE and STATE should be symbols."
   :main-cursor 'hel-insert-state-main-cursor
   :secondary-cursor 'hel-insert-state-secondary-cursor
   :input-method t
-  ;; The text typed in Insert state becomes the selection.  The mark of
-  ;; each cursor keeps the place where the typing started.
+  ;; The text typed in Insert state becomes the selection. The mark of each
+  ;; cursor keeps the place where the typing started.
   (if hel-insert-state
       (progn
         (setq hel-undo--previous-command-kind 'other
@@ -496,7 +496,7 @@ MODE and STATE should be symbols."
         (hel-with-each-cursor
           (deactivate-mark)
           (set-marker (mark-marker) (point)))
-        (hel--repeat-start-insert))
+        (hel--repeat-start-insert-session-recording))
     ;; else
     (hel-push-point)
     (if (and (eql hel--insert-tick (buffer-chars-modified-tick))
@@ -511,7 +511,8 @@ MODE and STATE should be symbols."
           (hel-select (hel-range start (point))
                       (if (< start (point)) 1 -1)))))
     (setq hel--selections-before-insert nil
-          hel--insert-tick nil)))
+          hel--insert-tick nil)
+    (hel--repeat-finish-insert-session-recording)))
 
 (hel-define-state emacs
   "Emacs state."
@@ -872,12 +873,12 @@ so different questions must have distinct prompts."
               (hel-merge-overlapping-selections)))
         (error
          (setq hel--repeat-recording nil)
-         (hel--repeat-discard-insert)
+         (hel--repeat-discard-insert-session-recording)
          (message "[Hel] error while executing command for secondary cursor: %s"
                   (error-message-string err)))
         (quit
          (setq hel--repeat-recording nil)
-         (hel--repeat-discard-insert))))
+         (hel--repeat-discard-insert-session-recording))))
     (hel--repeat-finish-recording)
     (when hel-normal-state
       (condition-case err
@@ -927,7 +928,7 @@ reports it."
   (setq hel--main-cursor-error nil)
   (condition-case err
       (hel--call-interactively command)
-    (error (hel--record-main-cursor-error err nil nil)))
+    (error (hel--record-main-cursor-error err)))
   (when (hel--command-for-all-cursors-p command)
     (->> (hel--execute-command-for-all-secondary-cursors command)
          (hel--handle-command-errors (hel--main-cursor-error))))
@@ -1024,39 +1025,11 @@ whose resulting insertion points receive this text when repeated."))
   (depth nil :documentation "The command's recursive-edit depth.")
   (command nil :documentation "The `hel--repeat-command' instance."))
 
-(cl-defstruct (hel--repeat-insert (:constructor hel--repeat-insert-create))
+(cl-defstruct (hel--repeat-insert-session
+               (:constructor hel--repeat-insert-session-create))
   (command nil :documentation "The `hel--repeat-command' instance.")
   (begin nil :documentation "Marker before the main cursor's inserted text.")
   (end nil :documentation "Marker after the main cursor's inserted text."))
-
-(defun hel--repeat (category count)
-  "Repeat the saved CATEGORY command COUNT times on the current selections."
-  (unless (< 0 count)
-    (user-error "Repeat count must be positive"))
-  (let* ((hel--repeat-replaying t)
-         (record (or (pcase category
-                       ('edit hel--last-edit)
-                       ('selection hel--last-selection-command))
-                     (user-error "No %s to repeat" category)))
-         (command (hel--repeat-command-symbol record))
-         (current-prefix-arg (hel--repeat-command-prefix record))
-         (last-command-event (hel--repeat-command-event record))
-         (hel--reader-results (hel--repeat-command-reader-results record))
-         (text (hel--repeat-command-inserted-text record)))
-    (dotimes (_ count)
-      (hel-with-single-undo-step
-        (hel--execute-command-for-all-cursors command)
-        (when text
-          (unless hel-insert-state
-            (user-error "Saved entry command did not enter Insert state"))
-          (unwind-protect
-              (hel-with-each-cursor (insert text))
-            ;; Leaving Insert is a separate command when typing normally.
-            ;; Its fresh deactivation flag preserves the selection made
-            ;; on exit.
-            (setq deactivate-mark nil)
-            (hel-normal-state 1)))
-        (when deactivate-mark (deactivate-mark))))))
 
 (defun hel--repeat-start-recording ()
   "Start recording a Normal-state command marked for repeat.
@@ -1079,78 +1052,94 @@ Record only commands with `hel-repeat' property set to `edit' or `selection'."
                      :event last-command-event)))))
 
 (defun hel--repeat-finish-recording ()
-  "Save a completed command or Insert result for repeat."
-  (condition-case err
-      (progn
-        (hel--repeat-finish-command)
-        (hel--repeat-finish-insert))
-    (error
-     (setq hel--repeat-recording nil)
-     (hel--repeat-discard-insert)
-     (message "[Hel] Cannot record repeat: %s" (error-message-string err)))))
-
-(defun hel--repeat-finish-command ()
-  "Finish the current command's repeat recording.
-If no main-cursor error was reported, save its reader answers and, unless an
-Insert result is pending, save the command for repeat. Otherwise, discard
-pending Insert capture. Process the recording only at the `recursive-edit'
-depth where the command started."
+  "Finish the current command's repeat recording."
   (cl-symbol-macrolet
       ((recording hel--repeat-recording)
-       (recording-depth        (hel--repeat-recording-depth recording))
-       (recording-command      (hel--repeat-recording-command recording))
-       (command-symbol         (hel--repeat-command-symbol recording-command))
+       (recording-depth   (hel--repeat-recording-depth recording))
+       (recording-command (hel--repeat-recording-command recording))
+       (command-symbol    (hel--repeat-command-symbol recording-command))
        (command-reader-results (hel--repeat-command-reader-results recording-command)))
-    (when (and recording
-               (= recording-depth (recursion-depth)))
-      (if (not (hel--main-cursor-error))
-          (progn
+    (condition-case err
+        (when (and recording
+                   (= recording-depth (recursion-depth)))
+          (if (hel--main-cursor-error)
+              (hel--repeat-discard-insert-session-recording)
+            ;; else
             (setf command-reader-results hel--reader-results)
-            (unless hel--repeat-insert
+            (unless hel--repeat-insert-session
               (pcase (get command-symbol 'hel-repeat)
                 ('edit      (setq hel--last-edit recording-command))
                 ('selection (setq hel--last-selection-command recording-command)))))
-        ;; else
-        (hel--repeat-discard-insert))
-      (setq hel--repeat-recording nil))))
+          (setq recording nil))
+      (error
+       (setq recording nil)
+       (hel--repeat-discard-insert-session-recording)
+       (message "[Hel] Cannot record repeat: %s" (error-message-string err))))))
 
-(defun hel--repeat-start-insert ()
-  "Start capturing the main cursor's Insert result."
-  (hel--repeat-discard-insert)
+(defun hel--repeat-start-insert-session-recording ()
+  "Start recording the Insert state session."
+  (hel--repeat-discard-insert-session-recording)
   (when (and hel--repeat-recording
              (not hel--repeat-replaying))
-    (setq hel--repeat-insert
-          (hel--repeat-insert-create
+    (setq hel--repeat-insert-session
+          (hel--repeat-insert-session-create
            :command (hel--repeat-recording-command hel--repeat-recording)
            :begin (copy-marker (point))
            :end   (copy-marker (point) t)))))
 
-(defun hel--repeat-finish-insert ()
-  "Finish recording the main cursor's Insert result when Insert ends.
-A Normal-state exit without a main-cursor error saves the final text for
-repeat. Every other exit discards the recording. Release its span markers
-when the recording ends."
-  (when (and hel--repeat-insert (not hel-insert-state))
-    (unwind-protect
-        (when (and hel-normal-state (not (hel--main-cursor-error)))
-          (let ((command (hel--repeat-insert-command hel--repeat-insert)))
-            (setf (hel--repeat-command-inserted-text command)
-                  (buffer-substring-no-properties
-                   (hel--repeat-insert-begin hel--repeat-insert)
-                   (hel--repeat-insert-end hel--repeat-insert)))
-            (setq hel--last-edit command)))
-      (hel--repeat-discard-insert))))
+(defun hel--repeat-finish-insert-session-recording ()
+  "Finish recording the Insert state session."
+  (cl-symbol-macrolet ((insert-session hel--repeat-insert-session)
+                       (command (hel--repeat-insert-session-command insert-session))
+                       (begin   (hel--repeat-insert-session-begin insert-session))
+                       (end     (hel--repeat-insert-session-end insert-session)))
+    (when insert-session
+      (unwind-protect
+          (condition-case err
+              (progn
+                (setf (hel--repeat-command-inserted-text command)
+                      (buffer-substring-no-properties begin end))
+                (setq hel--last-edit command))
+            (error
+             (message "[Hel] Cannot record repeat: %s" (error-message-string err))))
+        (hel--repeat-discard-insert-session-recording)))))
 
-(defun hel--repeat-discard-insert ()
-  "Discard the pending Insert result and release its text boundaries."
-  (when hel--repeat-insert
-    (set-marker (hel--repeat-insert-begin hel--repeat-insert) nil)
-    (set-marker (hel--repeat-insert-end hel--repeat-insert) nil)
-    (setq hel--repeat-insert nil)))
+(defun hel--repeat-discard-insert-session-recording ()
+  "Discard recording the Insert state session."
+  (when hel--repeat-insert-session
+    (set-marker (hel--repeat-insert-session-begin hel--repeat-insert-session) nil)
+    (set-marker (hel--repeat-insert-session-end hel--repeat-insert-session) nil)
+    (setq hel--repeat-insert-session nil)))
 
-;;; Commands that fail at some cursors
+(defun hel--repeat-play (category count)
+  "Repeat the saved command COUNT times on the current selections.
+CATEGORY of command to repeat: `selection' or `edit'."
+  (unless (< 0 count)
+    (user-error "Repeat count must be positive"))
+  (let* ((hel--repeat-replaying t)
+         (record (or (pcase category
+                       ('selection hel--last-selection-command)
+                       ('edit hel--last-edit))
+                     (user-error "No %s to repeat" category)))
+         (command (hel--repeat-command-symbol record))
+         (current-prefix-arg (hel--repeat-command-prefix record))
+         (last-command-event (hel--repeat-command-event record))
+         (hel--reader-results (hel--repeat-command-reader-results record))
+         (text (hel--repeat-command-inserted-text record)))
+    (dotimes (_ count)
+      (hel-with-single-undo-step
+        (hel--execute-command-for-all-cursors command)
+        (when (and hel-insert-state text)
+          (unwind-protect
+              (hel-with-each-cursor (insert text))
+            ;; Leaving Insert is a separate command when typing normally.
+            (setq deactivate-mark nil)
+            (hel-normal-state 1)))
+        (when deactivate-mark (deactivate-mark))))))
 
-(defun hel--record-main-cursor-error (error _context _caller)
+;;; Error handling
+
+(defun hel--record-main-cursor-error (error &rest _)
   "Remember the ERROR that the command loop reports.
 The command loop reports the error at the main cursor before
 `post-command-hook' runs the command for the secondary cursors.
@@ -1160,45 +1149,43 @@ The command loop reports the error at the main cursor before
 (defun hel--main-cursor-error ()
   "Return the error of the current command at the main cursor, or nil."
   (-let [(depth . error) hel--main-cursor-error]
-    (and (eql depth (recursion-depth)) error)))
+    (if (eql depth (recursion-depth))
+        error)))
 
 (defun hel--handle-command-errors (main-error secondary-errors)
-  "Delete the cursors where a command that ran for all cursors failed.
-A cursor that the command did not change differs from the cursors that it
-did, and the next command would act on it as on a result: deleting it keeps
-all cursors in one form. When the main cursor failed, the nearest secondary
-cursor becomes the main one. A command that failed at every cursor has no
-result to keep, so all cursors stay and the user sees its error.
+  "Remove cursors that throw an error.
+Before deleting, save the cursors positions, so that the user can bring
+the deleted ones back with `hel-restore-cursors'.
 
-Before deleting, save the cursors for `hel-restore-cursors', so that the
-user can bring the deleted ones back.
-
-MAIN-ERROR is the error at the main cursor, or nil. SECONDARY-ERRORS
-lists (CURSOR . ERROR) for each secondary cursor where the command
+MAIN-ERROR is the error at the main cursor, or nil. SECONDARY-ERRORS is
+a list of (CURSOR . ERROR) for each secondary CURSOR where the command
 signalled ERROR, in buffer order."
-  (when (and (or main-error
-                 secondary-errors)
-             (not (and main-error
-                       (= (length secondary-errors)
-                          (length (hel-all-secondary-cursors))))))
-    (let ((removed (+ (length secondary-errors)
-                      (if main-error 1 0)))
+  ;; There are errors, ...
+  (when (and (or main-error secondary-errors)
+             ;; ... but not all cursors throw an error.
+             (not (and main-error (= (length secondary-errors)
+                                     (length (hel-all-secondary-cursors))))))
+    (let ((n-removed (+ (length secondary-errors)
+                        (if main-error 1 0)))
           (error-message (error-message-string
                           (or main-error
                               (-let [(_ . error) (-first-item secondary-errors)]
                                 error)))))
       (setq hel--selections-history (hel-selections))
-      (-each secondary-errors (-compose #'hel--delete-secondary-cursor #'car))
+      (-each secondary-errors (-lambda ((cursor . _error))
+                                (hel--delete-secondary-cursor cursor)))
+      ;; When the main cursor failed, the nearest secondary cursor becomes the
+      ;; main one.
       (when main-error
         (hel-make-cursor-main (or (hel-next-secondary-cursor (point))
                                   (hel-previous-secondary-cursor (point)))))
       (hel-auto-multiple-cursors-mode)
-      (message "[Hel] %s: removed %d %s, %s restores %s"
+      (message "[Hel] %s: n-removed %d %s, %s restores %s"
                error-message
-               removed
-               (if (= removed 1) "cursor" "cursors")
+               n-removed
+               (if (= n-removed 1) "cursor" "cursors")
                (substitute-command-keys "\\[hel-restore-cursors]")
-               (if (= removed 1) "it" "them")))))
+               (if (= n-removed 1) "it" "them")))))
 
 ;;; Undo
 

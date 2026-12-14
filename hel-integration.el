@@ -100,7 +100,16 @@ in the command loop, and the secondary cursors can pick up on those instead."
 (hel-keymap-set hel-multiple-cursors-mode-map
   "<remap> <cycle-spacing>" #'just-one-space)
 
+(put 'cycle-spacing 'hel-repeat 'edit)
+(put 'just-one-space 'hel-repeat 'edit)
+
 ;;; Advices for general commands not related to particular packages
+
+(dolist (cmd '(indent-region
+               comment-dwim
+               fill-paragraph
+               fill-region-as-paragraph))
+  (put cmd 'hel-repeat 'edit))
 
 (dolist (cmd '(fill-region               ; gq
                fill-region-as-paragraph  ; gQ
@@ -355,6 +364,7 @@ bracket before point and an opening one after it."
 (hel-define-command hel-comint-insert ()
   "Switch to Insert state, jumping to prompt if cursor is in read-only area."
   :multiple-cursors nil
+  :repeat edit
   (interactive)
   (unless (comint-after-pmark-p)
     (hel-disable-multiple-cursors-mode)
@@ -365,6 +375,7 @@ bracket before point and an opening one after it."
 (hel-define-command hel-comint-append ()
   "Switch to Insert state after selection, jumping to prompt if in read-only."
   :multiple-cursors nil
+  :repeat edit
   (interactive)
   (unless (comint-after-pmark-p)
     (hel-disable-multiple-cursors-mode)
@@ -375,6 +386,7 @@ bracket before point and an opening one after it."
 (hel-define-command hel-comint-insert-line ()
   "Go to beginning of writable input and switch to Insert state."
   :multiple-cursors nil
+  :repeat edit
   (interactive)
   (unless (comint-after-pmark-p)
     (hel-disable-multiple-cursors-mode)
@@ -385,6 +397,7 @@ bracket before point and an opening one after it."
 (hel-define-command hel-comint-append-line ()
   "Go to end of input line and switch to Insert state."
   :multiple-cursors nil
+  :repeat edit
   (interactive)
   (unless (comint-after-pmark-p)
     (hel-disable-multiple-cursors-mode)
@@ -396,6 +409,7 @@ bracket before point and an opening one after it."
   "Delete selection and switch to Insert state.
 If cursor is in read-only area, jump to prompt instead of deleting."
   :multiple-cursors nil
+  :repeat edit
   (interactive)
   (if (comint-after-pmark-p)
       (hel-change)

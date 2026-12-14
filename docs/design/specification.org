@@ -2081,6 +2081,9 @@ the tests skip.
   between the insertion boundaries. Point movement before exit does not
   shorten this text; completion and snippets contribute their accepted text,
   rather than a procedure to execute again.
+- Leaving Insert completes the edit regardless of the destination state, so
+  an integration that switches directly to Emacs state preserves the edit for
+  repeat too.
 - An Insert repeat runs the entry operation on the destination selections and
   inserts the saved text at every resulting insertion point. This preserves
   the entry operation's placement and linewise behavior with a different
