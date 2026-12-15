@@ -828,6 +828,7 @@ so different questions must have distinct prompts."
        ;; else
        (apply func args))))
 
+(hel-remember-reader-results read-key)
 (hel-remember-reader-results read-char)
 (hel-remember-reader-results read-quoted-char)
 (hel-remember-reader-results read-string)

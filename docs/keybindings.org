@@ -454,9 +454,6 @@ still inserts literal =m= delimiters with =msm= or as a replacement key.
 
 - =ms= :: Surround selection.
 
-  - =ms RET= inserts a newline at each selection edge, keeping whitespace and
-    indentation. A linewise selection gains one empty line above and below.
-
   - Left brackets — =(=, =[=, ={= — add extra spaces around the surrounded region.
     If the selection is linewise (make with =x=), the delimiters are placed on
     separate lines.
@@ -467,6 +464,10 @@ still inserts literal =m= delimiters with =msm= or as a replacement key.
   - =msb= wraps the selection in parentheses and =msq= wraps it in double
     quotes, without adding padding. As replacement keys after =mr=, =b= and =q=
     insert the same delimiters.
+
+- =ms RET= :: Insert a newline at each selection edge and reindent the affected
+  lines according to the major mode. A linewise selection gains one empty
+  line above and below.
 
 - =md= :: Delete surround. Left brackets — =(=, =[=, ={= — also delete the
   spaces inside the brackets, right brackets delete only the brackets.

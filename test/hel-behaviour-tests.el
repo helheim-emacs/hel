@@ -1664,8 +1664,10 @@ which runs last, pastes into its line."
   ("^foo| bar" "ms`" "`^foo|` bar")
   ("^foo| bar" "ms*" "*^foo|* bar")
   ("^foo| bar" "msm" "m^foo|m bar")
-  ("^foo| bar" "msb" "(^foo|) bar")
-  ("^foo| bar" "msq" "\"^foo|\" bar")
+  ("^foo| bar" "msb" "b^foo|b bar")
+  ("^foo| bar" "msq" "q^foo|q bar")
+  ;; Calling the command by name still prompts for the surround character.
+  ("^foo| bar" ":hel-surround RET )" "(^foo|) bar")
   ;; The selection direction is kept.
   ("|foo^ bar" "ms)" "(|foo^) bar")
   ;; Spaces at the ends of the selection stay outside of the delimiters.
@@ -1676,9 +1678,8 @@ which runs last, pastes into its line."
   ("f|oo bar" "ms)" "f(|o)o bar")
   ("f|oo bar" "ms(" "f( |o )o bar")
   ("f|oo bar" "ms\"" "f\"|o\"o bar")
-  ;; At the end of the buffer no character is under the cursor, so `ms'
-  ;; does nothing and does not ask for a key.
-  ("foo|" "ms" "foo|")
+  ;; At the end of the buffer no character is under the cursor to wrap.
+  ("foo|" "ms)" "foo|")
   ;; A line selection puts the delimiters of left brackets on separate lines.
   ("|foo\nbar\n" "xms(" "(\n|foo\n^)\nbar\n")
   ("|foo\nbar\n" "xms{" "{\n|foo\n^}\nbar\n")
@@ -1691,18 +1692,63 @@ which runs last, pastes into its line."
   ("^foo| bar" "msxdiv SPC class=\"box\" RET" "<div class=\"box\">^foo|</div> bar")
   ("|foo\nbar\n" "xmsxdiv RET" "<div>\n|foo\n^</div>\nbar\n"))
 
+(ert-deftest hel-behaviour-surround-prefix-prompt ()
+  (hel-test-with 'text-mode "a^foo|b"
+    (should (equal (keymap-prompt (key-binding (kbd "m s"))) "Surround"))))
+
+(ert-deftest hel-behaviour-surround-cancel ()
+  (dolist (key '("C-g" "ESC" "<escape>"))
+    (dolist (multiple? '(nil t))
+      (hel-test-with 'text-mode "a^foo|b\nbar\n"
+        (hel-test-press! "ms)")
+        (when multiple?
+          (hel-test-add-secondary-cursor 10))
+        (let ((text (buffer-string))
+              (cursor-count (length (hel-selections)))
+              (edit hel--last-edit))
+          (should (eq (key-binding (kbd (concat "m s " key)))
+                      #'keyboard-quit))
+          (let ((failure (hel-test-press (concat "ms " key))))
+            (should (member failure '(nil "Quit"))))
+          (should (equal (buffer-string) text))
+          (should (= (length (hel-selections)) cursor-count))
+          (should (eq hel--last-edit edit)))))))
+
+(ert-deftest hel-behaviour-surround-rejects-function-key ()
+  (hel-test-with 'text-mode "a^foo|b"
+    (should (equal (hel-test-press "ms <f5>")
+                   "Not a surround character: <f5>"))
+    (should (equal (hel-test-render) "a^foo|b"))))
+
+(ert-deftest hel-behaviour-surround-newline-direct-binding ()
+  (hel-test-with 'text-mode "a^foo|b"
+    (should (eq (key-binding (kbd "m s RET")) #'hel-surround-with-newlines))
+    (should (eq (key-binding (kbd "m s <return>")) #'hel-surround-with-newlines))
+    (cl-letf (((symbol-function 'read-char)
+               (lambda (&rest _) (ert-fail "Newline surround read a character"))))
+      (hel-test-press! "ms RET"))
+    (should (equal (hel-test-render) "a\n^foo|\nb"))))
+
 (hel-test-table surround-newline
   ("a^foo|b" "ms RET" "a\n^foo|\nb")
+  ("a^foo|b" "ms <return>" "a\n^foo|\nb")
   ("a|foo^b" "ms RET" "a\n|foo^\nb")
-  ("a^ foo |b" "ms RET" "a\n^ foo |\nb")
+  ("a^ foo |b" "ms RET" "a\n^foo |\nb")
   ("f|oo" "ms RET" "f\n|o\no")
-  ("a| b" "ms RET" "a\n| \nb")
+  ("a| b" "ms RET" "a\n|\nb")
   ("|foo\nbar\n" "xms RET" "\n|foo\n^\nbar\n")
-  ("|  foo\nbar\n" "xms RET" "\n|  foo\n^\nbar\n")
+  ("|  foo\nbar\n" "xms RET" "\n|foo\n^\nbar\n")
   ("|foo" "xms RET" "\n|foo\n^\n")
   ("|\nbar\n" "xms RET" "\n|\n^\nbar\n")
   (:mode c-mode "int main() {\n  |foo();\n}\n" "xms RET"
          "int main() {\n\n|  foo();\n^\n}\n")
+  (:mode c-mode "int main() {^foo();|}\n" "ms RET"
+         "int main() {\n  ^foo();|\n}\n")
+  (:mode c-mode "int main() {|foo();^}\n" "ms RET"
+         "int main() {\n  |foo();^\n}\n")
+  (:mode c-mode "int main() {\n|foo();\n}\n" "xms RET"
+         "int main() {\n\n  |foo();\n^\n}\n")
+  ("foo|" "ms RET" "foo|")
   ("a^foo|b" "ms RET u" "a^foo|b")
   ("a^foo|b" "ms RET ." "a\n\n^foo|\n\nb")
   ("|foo\nbar\n" "C x ms RET" "\n¦foo\n¬\n\n|bar\n^\n"))
@@ -1729,17 +1775,21 @@ which runs last, pastes into its line."
   ("<a><b>fo|o</b></a>" "mdxRET" "<a>fo|o</a>"))
 
 (hel-test-table surround-delete-padding
-  ;; An opening bracket also deletes the whitespace inside, a closing one
-  ;; deletes only the brackets.
+  ;; Every deletion key removes adjacent inner blanks.
   ("( fo|o ) bar" "md(" "fo|o bar")
-  ("( fo|o ) bar" "md)" " fo|o  bar")
+  ("( fo|o ) bar" "md)" "fo|o bar")
+  ("\" fo|o \" bar" "md\"" "fo|o bar")
+  ("* fo|o * bar" "md*" "fo|o bar")
+  ("<a> fo|o </a> bar" "mdxa RET" "fo|o bar")
   ;; mr keeps the spaces, whatever the key.
   ("( fo|o ) bar" "mr(]" "[ fo|o ] bar")
   ("( fo|o ) bar" "mr)]" "[ fo|o ] bar")
   ;; The closest brackets of any shape.
   ("(a [fo|o] b)" "mdb" "(a fo|o b)")
-  ("' fo|o ' bar" "mdq" " fo|o  bar")
+  ("' fo|o ' bar" "mdq" "fo|o bar")
   ;; The legacy quotes of Emacs Lisp.
+  (:mode emacs-lisp-mode ";; ^foo| here\n" "ms`" ";; `^foo|' here\n")
+  (:mode emacs-lisp-mode ";; ^foo| here\n" "ms'" ";; `^foo|' here\n")
   (:mode emacs-lisp-mode ";; see `fo|o' here\n" "md`" ";; see fo|o here\n")
   (:mode emacs-lisp-mode ";; see `fo|o' here\n" "mi`" ";; see `^foo|' here\n")
   (:mode emacs-lisp-mode ";; see `fo|o' here\n" "mr`\"" ";; see \"fo|o\" here\n"))
@@ -1763,7 +1813,7 @@ which runs last, pastes into its line."
   (:mode c-mode "if (x)\n  {\n    re|turn;\n  }\n" "mr{("
          "if (x)\n  (\n    re|turn;\n  )\n"))
 
-(hel-test-table surround-change
+(hel-test-table surround-replace
   ;; Only the delimiters change, the layout stays.
   ("(fo|o) bar" "mr([" "[fo|o] bar")
   ("(fo|o) bar" "mr(]" "[fo|o] bar")
@@ -1779,8 +1829,8 @@ which runs last, pastes into its line."
   ("(^foo|(bar))" "mr(]" "[^foo|(bar)]")
   ("(a [fo|o] b)" "mrb}" "(a {fo|o} b)")
   ("`fo|o`" "mrq\"" "\"fo|o\"")
-  ("[ fo|o ]" "mr[b" "( fo|o )")
-  ("[ fo|o ]" "mr[q" "\" fo|o \"")
+  ("[ fo|o ]" "mr[b" "b fo|o b")
+  ("[ fo|o ]" "mr[q" "q fo|o q")
   ;; Tags.
   ("<a>fo|o</a>" "mrxa RET b RET" "<b>fo|o</b>")
   ("<a>fo|o</a>" "mrxRET b RET" "<b>fo|o</b>")

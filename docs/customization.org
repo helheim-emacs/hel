@@ -52,65 +52,70 @@ self-inserting Hel starts in Normal state; otherwise — in Emacs state.
 
 * Pairs and surround
 
-~hel-surround-alist~ is buffer-local, so a major-mode hook can change it
-for its buffers. Each entry starts with the key character followed by
-its properties. The first entry for a key wins.
+Surround bindings are ordinary commands in ~hel-surround-map~ (=ms=),
+~hel-surround-delete-map~ (=md=) and ~hel-surround-replace-map~ (=mr=). The
+opening-bracket insertion adds inner whitespace; closing-bracket insertion stays
+tight. Deletion always removes adjacent inner blanks, and replacement preserves
+the existing layout. Pair selection under =mi= and =ma= has its own commands and
+shares the same alist sources for ordinary delimiter keys.
 
-- =:delimiters= :: what =ms= and =mr= insert. Give a cons =(LEFT . RIGHT)= of
-  strings or a function of no arguments that returns one. Without this
-  property the key character goes on both sides, even if the key has
-  a source for a different pair.
-
-- =:padding= :: the whitespace between a delimiter and the text. Use =nil= for
-  none, =t= for a space or lines of their own (as for =(=), or =linewise= for
-  lines of their own only (as for HTML tags). =md= also uses =t= to remove the
-  blanks inside the pair; =mr= keeps its layout.
-
-- =:source= :: what =mi=, =ma=, =md= and =mr= find. Give one source or a list of
-  sources. Each takes a search position and returns a pair producer or nil.
-  The first to return a producer wins. If all decline, there is no producer.
-  If the property is nil or omitted, the key pairs with itself, as the stars
-  of =*bold*=.
-
-To change what backtick inserts in Markdown without changing its lookup:
+Ordinary keys use the buffer-local ~hel-surround-alist~. Each entry has a
+~:source~ function of a buffer position, a ~:delimiters~ pair of strings and
+boolean ~:padding~ for insertion. For example:
 
 #+begin_src emacs-lisp
-(add-hook 'markdown-mode-hook
-          (lambda ()
-            (let ((spec (copy-sequence (alist-get ?` hel-surround-alist))))
-              (setf (plist-get spec :delimiters) '("```" . "```")
-                    (plist-get spec :padding) 'linewise)
-              (push (cons ?` spec) hel-surround-alist))))
+(setq-local hel-surround-alist
+            (cons `(?! :source ,(hel-surround-asymmetric-source ?< ?>)
+                       :delimiters ("<" . ">") :padding t)
+                  hel-surround-alist))
 #+end_src
 
-The quickest way to add a pair is a function that returns the four positions
-of the two delimiters around point:
+Here =ms!= inserts angle brackets with spaces, or on separate lines for a line
+selection. =mi!= and =ma!= select inside and around those angle brackets.
+=md!= finds angle brackets and removes their inner blanks. =mr!= finds the same
+pair, while =!= at the replacement prompt supplies angle brackets without adding
+padding. Missing delimiter strings default to the key on both
+sides; a missing source searches those strings as raw text.
+
+Special actions remain ordinary commands: =msx= reads a tag, =ms RET= inserts
+newlines, and =mrx= replaces one tag pair with another. The =m=, =b= and =q=
+finders have separate deletion and replacement commands. They are not alist
+entries or insertion aliases. At an ordinary replacement prompt, these letters
+and =x= are literal delimiters.
+
+Custom insertion commands bind directly in the =ms= keymap and need not have a
+replacement interpretation. They can use ~hel-surround-wrap~ with a range,
+opening and closing strings, and optional inline-space and linewise flags.
+Callers preserve their selection with ~hel-save-selection~. To edit an existing
+pair, find it with ~hel-surround-pair-on~, then pass the pair to
+~hel-surround-delete-pair~ or ~hel-surround-replace-pair~. For nested selection,
+~hel-surround-select-pair~ takes the selection, producer, =:inner= or =:around=,
+and nesting count.
+
+A custom finder can return the four delimiter positions around point. For
+example, if ~my-latex-env-bounds~ returns
+=(OPEN-BEGIN OPEN-END CLOSE-BEGIN CLOSE-END)= for a LaTeX environment:
 
 #+begin_src emacs-lisp
-(defun my-latex-env-bounds ()
-  "Return the positions of \\begin{...} and \\end{...} around point."
-  ...)
+(hel-define-command my-select-inner-environment (count)
+  "Select inside the enclosing LaTeX environment, COUNT levels outward."
+  :multiple-cursors t
+  :merge-selections t
+  :repeat selection
+  (interactive "p")
+  (let ((selection (hel-selection))
+        (producer (hel-surround-function-producer-create #'my-latex-env-bounds)))
+    (hel-surround-select-pair selection producer :inner count)))
 
 (add-hook 'latex-mode-hook
           (lambda ()
-            (push `(?e :source ,(hel-surround-function-source #'my-latex-env-bounds))
-                  hel-surround-alist)))
+            (hel-keymap-set (current-local-map) :state 'normal
+              "m i e" #'my-select-inner-environment)))
 #+end_src
 
-For two strings, such as =<<= and =>>=, use ~hel-surround-raw-search-source~:
-
-#+begin_src emacs-lisp
-(push `(?q :delimiters ("<<" . ">>")
-           :source ,(hel-surround-raw-search-source "<<" ">>" :balanced t))
-      hel-surround-alist)
-#+end_src
-
-To migrate an entry with =:insert= and =:remove=, put the insertion strings or
-function in =:delimiters=. Wrap the lookup strings in
-~hel-surround-raw-search-source~ (with any =:regexp= or =:balanced= options), or
-the lookup function in ~hel-surround-function-source~, and use that source as
-=:source=. To put delimiters on their own lines for a linewise selection, use
-=:padding linewise= with delimiter strings without newlines.
+For literal strings or regexps, use ~hel-surround-raw-search-producer-create~. A
+producer decides which existing pair matches; it does not decide how insertion
+or deletion handles whitespace.
 
 * Variables
 ** Regex Settings

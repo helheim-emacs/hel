@@ -15,6 +15,35 @@
          (expand-file-name "hel-test-helpers"
                            (file-name-directory (or load-file-name buffer-file-name))))
 
+(defvar-local hel-surround-tests-producer nil)
+
+(hel-define-command hel-surround-tests-mark-inner (count)
+  "Select inside the test producer's pair, COUNT levels outward."
+  :multiple-cursors t
+  :merge-selections t
+  :repeat selection
+  (interactive "p")
+  (hel-surround-select-pair (hel-selection) hel-surround-tests-producer :inner count))
+
+(hel-define-command hel-surround-tests-mark-around (count)
+  "Select around the test producer's pair, COUNT levels outward."
+  :multiple-cursors t
+  :merge-selections t
+  :repeat selection
+  (interactive "p")
+  (hel-surround-select-pair (hel-selection) hel-surround-tests-producer :around count))
+
+(defun hel-surround-tests-bind-producer (key producer)
+  "Bind KEY to PRODUCER in this test buffer's pair-selection maps."
+  (setq-local hel-surround-tests-producer producer)
+  (use-local-map (if (current-local-map)
+                     (copy-keymap (current-local-map))
+                   (make-sparse-keymap)))
+  (hel-keymap-set (current-local-map) :state 'normal
+    (concat "m i " key) #'hel-surround-tests-mark-inner
+    (concat "m a " key) #'hel-surround-tests-mark-around)
+  (hel-maybe-update-active-keymaps))
+
 (defun hel-surround-tests--check (cases)
   "Check CASES, a list of (MODE TEXT COMMAND EXPECTED).
 COMMAND is a key sequence.
@@ -28,6 +57,17 @@ pair and leaves the selection as it is."
           (if expected
               (should (equal (hel-test-selection) expected))
             (should (equal (hel-selection) before))))))))
+
+(ert-deftest hel-surround-command-arguments-are-user-facing ()
+  (hel-test-with #'text-mode "|text"
+    (-each '((hel-surround 2 . 3)
+             (hel-surround-delete 0 . 0)
+             (hel-surround-replace 0 . 0)
+             (hel-mark-inner-surround 1 . 1)
+             (hel-mark-around-surround 1 . 1))
+      (-lambda ((command . arity))
+        (should (commandp command))
+        (should (equal (func-arity command) arity))))))
 
 (ert-deftest hel-surround-selection-bindings ()
   "Surround selection keys select inside or around their pair."
@@ -157,60 +197,74 @@ not break the pair of the second."
      (text-mode "say 'h|i' end" "m i '" "hi"))))
 
 (ert-deftest hel-angle-brackets-pair-up-in-the-paragraph ()
-  "Section \"Finding a pair\": where the syntax table does not make `<' and `>'
-brackets, they pair up from the start of the defun or of the paragraph,
-so a pair does not cross a blank line in a buffer without defuns."
-  (let ((source (hel-surround-asymmetric-source ?< ?>)))
-    (hel-test-with #'text-mode "x <a b|c> y"
-      (let ((producer (funcall source (point))))
-        (should (equal (hel-surround-pair-outer-bounds (hel-surround-pair-on producer (hel-char-range (point))))
-                       '(3 . 9)))))
-    (hel-test-with #'text-mode "x <a\n\nb|c> y"
-      (should-not (hel-surround-pair-on (funcall source (point)) (hel-char-range (point)))))
-    (hel-test-with #'text-mode "x |<a\n\nbc> y"
-      (should-not (hel-surround-pair-on (funcall source (point)) (hel-char-range (point)))))
-    (hel-test-with #'emacs-lisp-mode "(foo <a ; >\n x|>)"
-      (let ((pair (hel-surround-pair-on (funcall source (point)) (hel-char-range (point)))))
-        (should (equal (hel-surround-pair-outer-bounds pair) '(6 . 16)))))))
+  "Explicit angle matching keeps the paragraph or code scope of its origin."
+  (pcase-dolist (`(,mode ,text ,expected)
+                 '((text-mode "x <a b|c> y" (3 . 9))
+                   (text-mode "x <a\n\nb|c> y" nil)
+                   (text-mode "x |<a\n\nbc> y" nil)
+                   (emacs-lisp-mode "(foo <a ; >\n x|>)" (6 . 16))))
+    (hel-test-with mode text
+      (let* ((producer (hel-surround-asymmetric-producer ?< ?> (point)))
+             (pair (hel-surround-pair-on producer (hel-char-range (point)))))
+        (should (equal (and pair (hel-surround-pair-outer-bounds pair)) expected))))))
+
+(ert-deftest hel-surround-factories-return-producer-values ()
+  (hel-test-with #'text-mode "(\"fo|o\")"
+    (-each (list (hel-surround-asymmetric-producer ?\( ?\) (point))
+                 (hel-surround-symmetric-producer ?\")
+                 (hel-surround-code-producer (point))
+                 (hel-surround-any-quote-producer (point))
+                 (hel-surround-any-pair-producer (point))
+                 (hel-surround-raw-search-producer-create :left "(" :right ")")
+                 (hel-surround-function-producer-create (lambda () nil)))
+      (lambda (producer)
+        (should (recordp producer))
+        (should-not (functionp producer))))))
 
 (ert-deftest hel-surround-pair-producer-laws ()
   "Every producer keeps the range-enclosure laws of `hel-surround-pair-on'."
-  (pcase-dolist (`(,mode ,text ,source)
+  (pcase-dolist (`(,mode ,text ,make-producer)
                  `((emacs-lisp-mode "(a (b \"(x)\" [c]) ;; (d)\n (e))"
-                                    ,(hel-surround-asymmetric-source ?\( ?\)))
+                                    ,(lambda (pos)
+                              (hel-surround-asymmetric-producer ?\( ?\) pos)))
                    (emacs-lisp-mode "(a (b \"(x)\" [c]) ;; (d)\n (e))"
-                                    ,(hel-surround-asymmetric-source ?\[ ?\]))
+                                    ,(lambda (pos)
+                              (hel-surround-asymmetric-producer ?\[ ?\] pos)))
                    (emacs-lisp-mode "(a (b \"(x)\" [c]) ;; (d)\n (e))"
-                                    ,(hel-surround-asymmetric-source))
+                                    hel-surround-code-producer)
                    (c-mode "f(a, g(b), \"(\"); { x[1]; }"
-                           ,(hel-surround-asymmetric-source ?\( ?\)))
+                           ,(lambda (pos)
+                              (hel-surround-asymmetric-producer ?\( ?\) pos)))
                    (text-mode "x <a <b> c> y"
-                              ,(hel-surround-asymmetric-source ?< ?>))
+                              ,(lambda (pos)
+                                 (hel-surround-asymmetric-producer ?< ?> pos)))
                    (emacs-lisp-mode "(foo \"a\" \"b c\")\n"
-                                    ,(hel-surround-symmetric-source ?\"))
+                                    ,(lambda (_pos) (hel-surround-symmetric-producer ?\")))
                    (emacs-lisp-mode ";; \"d\" and \"e\"\n"
-                                    ,(hel-surround-symmetric-source ?\"))
+                                    ,(lambda (_pos) (hel-surround-symmetric-producer ?\")))
                    (text-mode "say \"one\" and \"two\""
-                              ,(hel-surround-symmetric-source ?\"))
+                              ,(lambda (_pos) (hel-surround-symmetric-producer ?\")))
                    (text-mode "x << a << b >> c >> y"
-                              ,(hel-surround-raw-search-source
-                                "<<" ">>" :balanced t))
+                              ,(lambda (_pos) (hel-surround-raw-search-producer-create
+                                              :left "<<" :right ">>" :balanced t)))
                    (text-mode "x <== a >== y"
-                              ,(hel-surround-raw-search-source
-                                "<=+" ">=+" :regexp t))
+                              ,(lambda (_pos) (hel-surround-raw-search-producer-create
+                                              :left "<=+" :right ">=+" :regexp t)))
                    (text-mode "x *a* b *c* y"
-                              ,(hel-surround-raw-search-source
-                                "*" "*"))
+                              ,(lambda (_pos) (hel-surround-raw-search-producer-create
+                                              :left "*" :right "*")))
                    (text-mode "<a><b>x</b> <c/>y</a>"
-                              ,(-const (hel-surround-tag-producer-create "")))))
-    (ert-info ((format "%S in %S" source text))
+                              ,(lambda (_pos) (hel-surround-tag-producer-create "")))))
+    (ert-info ((format "%S in %S" make-producer text))
       (hel-test-with mode (concat "|" text)
-        (should (equal (hel-surround-tests--law-failures (funcall source (point)))
-                       nil))))))
+        (should (equal (hel-surround-tests--law-failures
+                        (funcall make-producer (point))) nil))))))
 
 (ert-deftest hel-surround-pair-on-contains-the-whole-range ()
   "Pair lookup contains the whole range and excludes a pair's exact bounds."
-  (-each (list (cons #'text-mode (hel-surround-raw-search-source "(" ")" :balanced t))
+  (-each (list (cons #'text-mode (lambda (_pos)
+                                  (hel-surround-raw-search-producer-create
+                                   :left "(" :right ")" :balanced t)))
                (cons #'text-mode
                      (lambda (pos)
                        (hel-surround-syntax-asymmetric-producer-create
@@ -220,14 +274,14 @@ so a pair does not cross a blank line in a buffer without defuns."
                      (lambda (pos)
                        (hel-surround-syntax-asymmetric-producer-create
                         :limits (hel--surround-code-limits pos))))
-               (cons #'text-mode #'hel-surround-closest-source)
+               (cons #'text-mode #'hel-surround-any-pair-producer)
                (when (treesit-language-available-p 'c)
                  (cons #'c-ts-mode
                        (lambda (_pos) (hel-surround-treesit-producer-create nil)))))
-    (-lambda ((mode . source))
+    (-lambda ((mode . make-producer))
       (when mode
         (hel-test-with mode "((a|)(b)) tail"
-          (let ((producer (funcall source (point))))
+          (let ((producer (funcall make-producer (point))))
             (-each '(((2 . 5) . (1 . 9))
                      ((2 . 4) . (2 . 5))
                      ((3 . 5) . (2 . 5))
@@ -304,7 +358,7 @@ so a pair does not cross a blank line in a buffer without defuns."
       (should (equal (hel-surround-pair-on producer (hel-char-range (point)))
                      (hel-surround-pair-create 1 3 8 10)))))
   (hel-test-with #'text-mode "<a\n|\nbc>"
-    (let* ((producer (funcall (hel-surround-asymmetric-source ?< ?>) (point)))
+    (let* ((producer (hel-surround-asymmetric-producer ?< ?> (point)))
            (pair (hel-surround-pair-on producer (hel-char-range (point)))))
       (should (equal (hel-surround-pair-outer-bounds pair) '(1 . 8)))
       (should (equal (hel-surround-pair-inner-bounds pair) '(2 . 7))))))
@@ -323,11 +377,11 @@ so a pair does not cross a blank line in a buffer without defuns."
               (hel-test-press! (concat "m d " input))
               (should (equal (buffer-string) before)))))))))
 
-(ert-deftest hel-surround-change-string-keeps-the-selection ()
+(ert-deftest hel-surround-replace-string-keeps-the-selection ()
   (hel-test-with #'emacs-lisp-mode "[\"^fo|o\"]"
     (hel-test-expect "m r \" (" "[(^fo|o)]")))
 
-(ert-deftest hel-surround-change-brackets ()
+(ert-deftest hel-surround-replace-brackets ()
   (dolist (mode '(fundamental-mode text-mode emacs-lisp-mode))
     (hel-test-with mode "[a|bc]"
       (hel-test-expect "m r ] }" "{a|bc}"))))
@@ -338,16 +392,16 @@ so a pair does not cross a blank line in a buffer without defuns."
     (let ((open (car quote-pair))
           (close (cdr quote-pair)))
       (hel-test-with #'text-mode (format "%cfo|o%c" open close)
-        (hel-surround-select-pair ?q :around 1)
+        (hel-test-press! "m a q")
         (should (equal (hel-test-selection) (format "%cfoo%c" open close))))))
   (hel-test-with #'text-mode "\"first\" ga|p \"second\""
     (let ((before (hel-selection)))
-      (hel-surround-select-pair ?q :around 1)
+      (hel-test-press! "m a q")
       (should (equal (hel-selection) before))))
   (hel-test-with #'text-mode "«first «in|ner» last»"
-    (hel-surround-select-pair ?q :inner 1)
+    (hel-test-press! "m i q")
     (should (equal (hel-test-selection) "inner"))
-    (hel-surround-select-pair ?q :inner 1)
+    (hel-test-press! "m i q")
     (should (equal (hel-test-selection) "first «inner» last"))))
 
 (ert-deftest hel-surround-quote-group-respects-context ()
@@ -366,16 +420,16 @@ so a pair does not cross a blank line in a buffer without defuns."
   (dolist (text '("\"say |\\\"hello\\\".\"" "\"say \\|\"hello\\\".\""
                   "\"say \\\"hello|\\\".\"" "\"say \\\"hello\\|\".\""))
     (hel-test-with #'emacs-lisp-mode text
-      (hel-surround-select-pair ?q :around 1)
+      (hel-test-press! "m a q")
       (should (equal (hel-test-selection) "\\\"hello\\\""))))
   (dolist (key '(?q ?\"))
     (hel-test-with #'emacs-lisp-mode "\"say \\\"hel|lo\\\".\""
-      (hel-surround-select-pair key :inner 1)
+      (hel-test-press! (format "m i %c" key))
       (should (equal (hel-test-selection) "hello"))
-      (hel-surround-select-pair key :inner 1)
+      (hel-test-press! (format "m i %c" key))
       (should (equal (hel-test-selection) "say \\\"hello\\\"."))))
   (hel-test-with #'emacs-lisp-mode "\"say \\\"hel|lo\\\\\""
-    (hel-surround-select-pair ?q :around 1)
+    (hel-test-press! "m a q")
     (should (equal (hel-test-selection) "\"say \\\"hello\\\\\""))))
 
 (ert-deftest hel-surround-quote-group-keeps-complete-tree-sitter-delimiters ()
@@ -388,9 +442,9 @@ so a pair does not cross a blank line in a buffer without defuns."
     (hel-test-press! "m a q")
     (should (equal (hel-test-selection) "f\"bar\"")))
   (hel-test-with #'python-ts-mode "a = f\"\"\"say \\\"hel|lo\\\"\"\"\"\n"
-    (hel-surround-select-pair ?q :around 1)
+    (hel-test-press! "m a q")
     (should (equal (hel-test-selection) "\\\"hello\\\""))
-    (hel-surround-select-pair ?q :around 1)
+    (hel-test-press! "m a q")
     (should (equal (hel-test-selection) "f\"\"\"say \\\"hello\\\"\"\"\""))))
 
 (ert-deftest hel-surround-native-brackets-use-declared-mates ()
@@ -419,7 +473,9 @@ so a pair does not cross a blank line in a buffer without defuns."
     (let ((parse-sexp-ignore-comments nil))
       (-each '(?b ?\()
         (lambda (key)
-          (let* ((producer (hel-find-surround-producer key (point)))
+          (let* ((producer (if (eq key ?b)
+                               (hel-surround-code-producer (point))
+                             (hel-surround-asymmetric-producer ?\( ?\) (point))))
                  (pair (hel-surround-pair-on producer (hel-char-range (point)))))
             (should (equal (hel-surround-pair-outer-bounds pair) '(7 . 16)))
             (should (equal (hel-surround-pair-outer-bounds
@@ -434,21 +490,19 @@ so a pair does not cross a blank line in a buffer without defuns."
       (hel-test-press! "m a (")
       (should (equal (hel-test-selection) "(foo)")))))
 
-(ert-deftest hel-surround-quote-group-ignores-individual-quote-sources ()
+(ert-deftest hel-surround-quote-group-ignores-individual-quote-bindings ()
   "Section \"The innermost brackets or quotes\": changing a quote key leaves q alone."
   (hel-test-with #'emacs-lisp-mode "\"@ f|oo @\""
-    (setq-local hel-surround-alist
-                `((?\" :source ,(hel-surround-raw-search-source "@" "@"))
-                  ,@hel-surround-alist))
+    (hel-surround-tests-bind-producer "\""
+                                    (hel-surround-raw-search-producer-create :left "@" :right "@"))
     (hel-test-press! "m i q")
     (should (equal (hel-test-render) "\"^@ foo @|\""))))
 
 (ert-deftest hel-surround-native-brackets-ignore-individual-key-overrides ()
   "Section \"The innermost brackets or quotes\": changing [ does not change b."
   (hel-test-with #'text-mode "([ fo|o ])"
-    (setq-local hel-surround-alist
-                `((?\[ :source ,(hel-surround-raw-search-source "<<" ">>"))
-                  ,@hel-surround-alist))
+    (hel-surround-tests-bind-producer "["
+                                    (hel-surround-raw-search-producer-create :left "<<" :right ">>"))
     (hel-test-press! "m i b")
     (should (equal (hel-test-render) "([ ^foo| ])"))))
 
@@ -464,7 +518,7 @@ so a pair does not cross a blank line in a buffer without defuns."
 (ert-deftest hel-surround-pair-on-walks-outward ()
   "Querying each pair's outer bounds walks outward, the innermost first."
   (hel-test-with #'emacs-lisp-mode "(a (b (c|) d) e)"
-    (let ((producer (funcall (hel-surround-asymmetric-source ?\( ?\)) 1)))
+    (let ((producer (hel-surround-asymmetric-producer ?\( ?\) 1)))
       (should (equal (cl-loop for pair = (hel-surround-pair-on producer (hel-char-range (point)))
                               then (hel-surround-pair-on
                                     producer (hel-surround-pair-outer-bounds pair))
@@ -558,49 +612,176 @@ finds the pair."
 
 ;;; Surround key settings
 
-(ert-deftest hel-surround-alist-defaults-are-independent ()
-  "The insertion and lookup rules of a key fall back independently."
-  (hel-test-with #'text-mode "!y<<fo|o>>y!"
-    (setq-local hel-surround-alist
-                `((?! :delimiters ("[" . "]") :padding t)
-                  (?x :source ,(hel-surround-raw-search-source "<<" ">>"))
-                  (?y :source ,(lambda (_pos) nil))
-                  ,@hel-surround-alist))
-    (should (equal (hel-surround--delimiters ?!) '(("[" . "]") . t)))
-    (let ((producer (hel-find-surround-producer ?! (point))))
-      (should (equal (hel-surround-pair-on producer (hel-char-range (point)))
-                     (hel-surround-pair-create 1 2 11 12))))
-    (should (equal (hel-surround--delimiters ?x) '(("x" . "x"))))
-    (let ((producer (hel-find-surround-producer ?x (point))))
-      (should (equal (hel-surround-pair-on producer (hel-char-range (point)))
-                     (hel-surround-pair-create 3 5 8 10))))
-    ;; A source that declines the position is not an absent source.
-    (should-not (hel-find-surround-producer ?y (point)))))
-
-(ert-deftest hel-surround-alist-source-list ()
-  "Try sources in order, stopping at the first producer."
+(ert-deftest hel-surround-lookup-binding-does-not-change-insertion ()
   (hel-test-with #'text-mode "<<fo|o>>"
-    (let ((unavailable '(lambda (_pos) nil))
-          (source (hel-surround-raw-search-source "<<" ">>"))
-          (unexpected (lambda (_pos) (ert-fail "Tried a later source"))))
-      (setq-local hel-surround-alist
-                  `((?x :source (,unavailable ,source ,unexpected))
-                    (?y :source (,unavailable ignore))
-                    (?z :source ,unavailable)))
-      (let ((producer (hel-find-surround-producer ?x (point))))
-        (should (equal (hel-surround-pair-on producer (hel-char-range (point)))
-                       (hel-surround-pair-create 1 3 6 8))))
-      (should-not (hel-find-surround-producer ?y (point)))
-      ;; A literal lambda is a single source even though it is a list.
-      (should-not (hel-find-surround-producer ?z (point))))))
+    (hel-surround-tests-bind-producer
+     "!" (hel-surround-raw-search-producer-create :left "<<" :right ">>"))
+    (hel-test-press! "m i !")
+    (should (equal (hel-test-selection) "foo"))
+    (hel-test-press! "m s !")
+    (should (equal (buffer-string) "<<!foo!>>"))))
 
-(ert-deftest hel-surround-alist-rejects-legacy-entries ()
-  "Neither insertion nor lookup silently ignores a legacy entry."
-  (hel-test-with #'text-mode "|word"
-    (setq-local hel-surround-alist '((?x :insert ("<" . ">"))
-                                   (?y :remove ("<" . ">"))))
-    (should-error (hel-surround--delimiters ?x) :type 'user-error)
-    (should-error (hel-find-surround-producer ?y (point)) :type 'user-error)))
+(ert-deftest hel-surround-producer-inputs-are-explicit ()
+  (let ((last-command-event ?!))
+    (hel-test-with #'text-mode "*fo|o*"
+      (let ((producer (hel-find-surround-producer ?* (point))))
+        (should (equal (hel-surround-pair-outer-bounds
+                        (hel-surround-pair-on producer (hel-char-range (point))))
+                       '(1 . 6)))))
+    (hel-test-with #'text-mode "[fo|o]"
+      (let ((producer (hel-find-surround-producer ?\] (point))))
+        (should (equal (hel-surround-pair-outer-bounds
+                        (hel-surround-pair-on producer (hel-char-range (point))))
+                       '(1 . 6)))))))
+
+(ert-deftest hel-surround-event-character-conversion ()
+  (should (eq (hel--surround-event-char ?!) ?!))
+  (let ((event (make-symbol "surround-key")))
+    (put event 'ascii-character ?!)
+    (should (eq (hel--surround-event-char event) ?!))
+    (put event 'ascii-character ?\C-a)
+    (should-error (hel--surround-event-char event) :type 'user-error))
+  (should-error (hel--surround-event-char 'f5) :type 'user-error))
+
+(ert-deftest hel-surround-delimiter-values ()
+  (-each '((?\( . ?\)) (?\[ . ?\]) (?{ . ?}) (?< . ?>))
+    (-lambda ((left . right))
+      (let ((expected (cons (string left) (string right))))
+        (should (equal (hel--surround-delimiters left) expected))
+        (should (equal (hel--surround-delimiters right) expected)))))
+  (should (equal (hel--surround-delimiters ?<) '("<" . ">")))
+  (should (equal (hel--surround-delimiters ?>) '("<" . ">")))
+  (should (equal (hel--surround-delimiters ?b) '("b" . "b")))
+  (should (equal (hel--surround-delimiters ?q) '("q" . "q")))
+  (should (equal (hel--surround-delimiters ?!) '("!" . "!")))
+  (should-error (hel--surround-event-char ?\C-a) :type 'user-error))
+
+(ert-deftest hel-surround-replacement-keeps-contents ()
+  (pcase-dolist (`(,input ,keys ,expected)
+                 '(("( fo|o )" "m r ( [" "[ fo|o ]")
+                   ("( fo|o )" "m r ( ]" "[ fo|o ]")
+                   ("*fo|o*" "m r * _" "_fo|o_")
+                   ("[fo|o]" "m r ] b" "bfo|ob")
+                   ("[fo|o]" "m r ] q" "qfo|oq")
+                   ("[fo|o]" "m r ] x" "xfo|ox")))
+    (hel-test-with #'text-mode input
+      (hel-test-expect keys expected)))
+  (hel-test-with #'text-mode "(|)tail"
+    (hel-test-press! "m r ( [")
+    (should (equal (buffer-string) "[]tail"))))
+
+(ert-deftest hel-surround-replacement-newlines ()
+  (-each '("RET" "<return>" "C-j")
+    (lambda (key)
+      (hel-test-with #'emacs-lisp-mode "(progn [fo|o] bar)"
+        (hel-test-press! (concat "m r ] " key))
+        (should (equal (buffer-string) "(progn \n  foo\n  bar)"))
+        (should (equal (hel-test-selection) "o")))))
+  (hel-test-with #'text-mode "(|)"
+    (hel-test-press! "m r ( RET")
+    (should (equal (buffer-string) "\n\n"))))
+
+(ert-deftest hel-surround-replacement-cancellation-keeps-text ()
+  (-each '("ESC" "<escape>" "C-g" "<f5>" "C-a")
+    (lambda (key)
+      (hel-test-with #'text-mode "[fo|o]"
+        (let ((result (hel-test-press (concat "m r ] " key))))
+          (when (member key '("ESC" "<escape>" "C-g"))
+            (should (equal result "Quit"))))
+        (should (equal (hel-test-render) "[fo|o]")))))
+  (hel-test-with #'text-mode "[fo|o]"
+    (cl-letf (((symbol-function 'indent-region)
+               (lambda (&rest _) (error "Cannot indent"))))
+      (should (equal (hel-test-press "m r ] RET") "Cannot indent")))
+    (should (equal (hel-test-render) "[fo|o]"))))
+
+(ert-deftest hel-surround-replacement-reader-failure-keeps-text ()
+  (hel-test-with #'text-mode "<a>fo|o</a>"
+    (cl-letf (((symbol-function 'hel-surround-read-tag)
+               (lambda (_prompt) (user-error "No replacement"))))
+      (should (equal (hel-test-press "m r x RET") "No replacement")))
+    (should (equal (hel-test-render) "<a>fo|o</a>"))))
+
+(ert-deftest hel-surround-selection-uses-alist-source ()
+  (-each '("!" "[" "\"")
+    (lambda (key)
+      (-each '(("m " . "foo")
+               ("m i " . "foo")
+               ("m a " . "{foo}"))
+        (-lambda ((prefix . expected))
+          (hel-test-with #'text-mode "{a {fo|o} b}"
+            (setq-local hel-surround-alist
+                        (cons (list (aref key 0) :source
+                                    (hel-surround-asymmetric-source ?{ ?}))
+                              hel-surround-alist))
+            (hel-test-press! (concat prefix key))
+            (should (equal (hel-test-selection) expected)))))
+      (hel-test-with #'text-mode "{a {fo|o} b}"
+        (setq-local hel-surround-alist
+                    (cons (list (aref key 0) :source
+                                (hel-surround-asymmetric-source ?{ ?}))
+                          hel-surround-alist))
+        (hel-test-press! (concat "2 m a " key))
+        (should (equal (hel-test-selection) "{a {foo} b}"))))))
+
+(ert-deftest hel-surround-emacs-lisp-legacy-quotes ()
+  (let ((defaults (copy-tree (default-value 'hel-surround-alist))))
+    (-each '("`" "'")
+      (lambda (key)
+        (-each '(("m " . "foo")
+                 ("m i " . "foo")
+                 ("m a " . "`foo'"))
+          (-lambda ((prefix . expected))
+            (hel-test-with #'emacs-lisp-mode ";; `fo|o'"
+              (hel-test-press! (concat prefix key))
+              (should (equal (hel-test-selection) expected)))))
+        (hel-test-with #'emacs-lisp-mode ";; |foo"
+          (hel-test-press! (concat "m i w m s " key))
+          (should (equal (buffer-string) ";; `foo'")))
+        (hel-test-with #'emacs-lisp-mode ";; ` fo|o '"
+          (hel-test-press! (concat "m d " key))
+          (should (equal (buffer-string) ";; foo")))
+        (hel-test-with #'emacs-lisp-mode ";; `fo|o'"
+          (hel-test-press! (concat "m r " key " ]"))
+          (should (equal (buffer-string) ";; [foo]")))
+        (hel-test-with #'emacs-lisp-mode ";; [fo|o]"
+          (hel-test-press! (concat "m r ] " key))
+          (should (equal (buffer-string) ";; `foo'")))))
+    (should (equal (default-value 'hel-surround-alist) defaults))
+    (hel-test-with #'text-mode "|foo"
+      (hel-test-press! "m i w m s `")
+      (should (equal (buffer-string) "`foo`")))))
+
+(ert-deftest hel-surround-deletion-ignores-insertion-padding ()
+  (-each '(nil t)
+    (lambda (padding)
+      (hel-test-with #'text-mode "< \tfo|o\t >"
+        (setq-local hel-surround-alist
+                    (cons (list ?! :delimiters '("<" . ">") :padding padding)
+                          hel-surround-alist))
+        (hel-test-press! "m d !")
+        (should (equal (buffer-string) "foo"))))))
+
+(ert-deftest hel-surround-ordinary-alist-settings ()
+  (hel-test-with #'text-mode "|foo"
+    (setq-local hel-surround-alist
+                (cons (list ?! :source (hel-surround-asymmetric-source ?< ?>)
+                            :delimiters '("<" . ">") :padding t)
+                      hel-surround-alist))
+    (hel-test-expect "m i w m s !" "< ^foo| >")
+    (hel-test-expect "m r ! ]" "[ ^foo| ]")
+    (hel-test-expect "m r ] !" "< ^foo| >")
+    (hel-test-expect "m d !" "^foo|"))
+  (-each '("b" "q" "m")
+    (lambda (key)
+      (hel-test-with #'text-mode "|foo"
+        (hel-test-press! (concat "m i w m s " key))
+        (should (equal (buffer-string) (concat key "foo" key))))))
+  (-each '(?m ?b ?q ?x ?\r)
+    (lambda (char) (should-not (assq char hel-surround-alist))))
+  (-each hel-surround-alist
+    (lambda (entry)
+      (should (memq (plist-get (cdr entry) :padding) '(nil t))))))
 
 ;;; Closest pairs and the syntax-aware sources
 
@@ -659,21 +840,19 @@ finds the pair."
      (text-mode "(fo|o]" "m a m" nil)
      (text-mode "“fo|o" "m a m" nil))))
 
-(ert-deftest hel-surround-syntax-source-defaults ()
-  "A native asymmetric source has the same value with omitted or nil marks."
+(ert-deftest hel-surround-code-producer-keeps-native-bounds ()
+  "Native bracket construction supplies delimiter and text bounds."
   (hel-test-with #'emacs-lisp-mode "(fo|o)"
-    (let* ((implicit (funcall (hel-surround-asymmetric-source) (point)))
-           (explicit (funcall (hel-surround-asymmetric-source nil nil) (point)))
-           (pair (hel-surround-pair-on implicit (hel-char-range (point)))))
-      (should (equal implicit explicit))
+    (let* ((producer (hel-surround-code-producer (point)))
+           (pair (hel-surround-pair-on producer (hel-char-range (point)))))
       (should (equal pair (hel-surround-pair-create 1 2 5 6)))
       (should (equal (hel-surround-pair-text-bounds pair) '(2 . 5)))
-      (should-not (hel-surround-pair-on implicit (hel-char-range (point-max)))))))
+      (should-not (hel-surround-pair-on producer (hel-char-range (point-max)))))))
 
-(ert-deftest hel-surround-symmetric-source-keeps-native-literals ()
-  "The symmetric source composes local matching and complete string bounds."
+(ert-deftest hel-surround-symmetric-producer-keeps-native-literals ()
+  "The symmetric producer composes local matching and complete string bounds."
   (hel-test-with #'emacs-lisp-mode "\"say 'fo|o'\""
-    (let* ((producer (funcall (hel-surround-symmetric-source ?\") (point)))
+    (let* ((producer (hel-surround-symmetric-producer ?\"))
            (pair (hel-surround-pair-on producer (hel-char-range (hel-selection-head)))))
       (should (equal (hel-surround-pair-outer-bounds pair) '(1 . 12)))
       (should (equal (hel-surround-pair-text-bounds pair) '(2 . 11))))))
@@ -681,15 +860,15 @@ finds the pair."
 (ert-deftest hel-surround-wrapper-returns-ordinary-pairs ()
   "A wrapper returns an ordinary pair with the winning member's delimiters."
   (hel-test-with #'text-mode "( fo|o )"
-    (let* ((brackets (funcall (hel-surround-asymmetric-source) (point)))
+    (let* ((brackets (hel-surround-code-producer (point)))
            (literal (hel-surround-raw-search-producer-create :left "(" :right ")"))
            (wrapper (hel-surround-any-producer-create (list brackets literal)))
            (pair (hel-surround-pair-on wrapper (hel-char-range (hel-selection-head)))))
       (should (equal pair (hel-surround-pair-create 1 2 7 8)))
       (should (equal (hel-surround-pair-text-bounds pair) '(3 . 6)))
       (should-not (hel-surround-pair-on wrapper (hel-surround-pair-outer-bounds pair)))
-      (setq-local hel-surround-alist `((?! :source ,(-const wrapper))))
-      (hel-surround-select-pair ?! :inner 1)
+      (hel-surround-tests-bind-producer "!" wrapper)
+      (hel-test-press! "m i !")
       (should (equal (hel-test-selection) "foo")))))
 
 (ert-deftest hel-surround-pair-copies-adjust-delimiter-bounds ()
@@ -697,7 +876,7 @@ finds the pair."
   (hel-test-with #'text-mode "( fo|o )"
     (let* ((pair (hel-surround-pair-create 1 2 7 8))
            (padded (hel-surround-pair-padded pair))
-           (widened (hel-surround-widen pair t)))
+           (widened (hel-surround-widen pair)))
       (should (equal padded (hel-surround-pair-create 1 3 6 8)))
       (should (equal widened (hel-surround-pair-create 1 3 6 8)))
       (should (equal pair (hel-surround-pair-create 1 2 7 8))))))
@@ -725,7 +904,7 @@ finds the pair."
                    (list parentheses
                          (hel-surround-any-producer-create (list braces squares))))))
     (hel-test-with #'text-mode "(a [b|] c)"
-      (setq-local hel-surround-alist `((?! :source ,(-const wrapper))))
+      (hel-surround-tests-bind-producer "!" wrapper)
       (let* ((pair (hel-surround-pair-on wrapper (hel-char-range (hel-selection-head))))
              (parent (hel-surround-pair-on wrapper (hel-surround-pair-outer-bounds pair))))
         (should (equal pair (hel-surround-pair-create 4 5 6 7)))
@@ -740,11 +919,11 @@ finds the pair."
       (hel-test-press! "m a !")
       (should (equal (hel-test-selection) "(a [b] c)")))
     (hel-test-with #'text-mode "(a [^b] c|)"
-      (setq-local hel-surround-alist `((?! :source ,(-const wrapper))))
+      (hel-surround-tests-bind-producer "!" wrapper)
       (hel-test-press! "m a !")
       (should (equal (hel-test-selection) "(a [b] c)")))
     (hel-test-with #'text-mode "(a [b|] c)"
-      (setq-local hel-surround-alist `((?! :source ,(-const wrapper))))
+      (hel-surround-tests-bind-producer "!" wrapper)
       (hel-test-press! "9 m a !")
       (should (equal (hel-test-selection) "(a [b] c)")))
     (hel-test-with #'text-mode "|word"
@@ -763,7 +942,7 @@ finds the pair."
     (should (equal (buffer-string) "(foo [bar])")))
   (hel-test-with #'text-mode "( fo|o )"
     (hel-test-press! "m d m")
-    (should (equal (buffer-string) " foo")))
+    (should (equal (buffer-string) "foo")))
   (hel-test-with #'text-mode "wo|rd"
     (hel-test-press! "m s m")
     (should (equal (buffer-string) "womrmd")))
@@ -776,27 +955,25 @@ finds the pair."
 (ert-deftest hel-surround-closest-does-not-use-individual-overrides ()
   "Section \"The closest pair\": individual key settings do not change m."
   (hel-test-with #'text-mode "(“fo|o”)"
-    (setq-local hel-surround-alist
-                `((?\" :source ,(hel-surround-raw-search-source "@" "@"))
-                  (?\( :source ,(hel-surround-raw-search-source "<<" ">>"))
-                  ,@hel-surround-alist))
+    (hel-surround-tests-bind-producer "\""
+                                    (hel-surround-raw-search-producer-create :left "@" :right "@"))
+    (hel-surround-tests-bind-producer "("
+                                    (hel-surround-raw-search-producer-create :left "<<" :right ">>"))
     (hel-test-press! "m a m")
     (should (equal (hel-test-selection) "“foo”"))))
 
-(ert-deftest hel-surround-source-miss-does-not-try-later-sources ()
-  "An applicable source wins even when its producer finds no pair."
-  (hel-test-with #'text-mode "<<fo|o>>"
-    (setq-local hel-surround-alist
-                `((?! :source (,(hel-surround-raw-search-source "[" "]")
-                               ,(lambda (_pos) (ert-fail "Wrong fallback"))))))
-    (let ((producer (hel-find-surround-producer ?! (point))))
-      (should producer)
-      (should-not (hel-surround-pair-on producer (hel-char-range (point)))))))
+(ert-deftest hel-surround-explicit-producer-miss-leaves-selection ()
+  "A custom producer that misses does not select another kind of pair."
+  (hel-test-with #'text-mode "[fo|o]"
+    (hel-surround-tests-bind-producer
+     "!" (hel-surround-raw-search-producer-create :left "<<" :right ">>"))
+    (hel-test-press! "m i !")
+    (should (equal (hel-test-render) "[fo|o]"))))
 
 (ert-deftest hel-surround-wrapper-owns-membership ()
   "Changing the input list does not change a wrapper's membership."
   (hel-test-with #'text-mode "(fo|o)"
-    (let* ((member (funcall (hel-surround-asymmetric-source) (point)))
+    (let* ((member (hel-surround-code-producer (point)))
            (members (list member))
            (wrapper (hel-surround-any-producer-create members)))
       (setcar members (hel-surround-raw-search-producer-create :left "[" :right "]"))
@@ -846,14 +1023,14 @@ finds the pair."
                        (when (hel-surround-syntax-asymmetric-producer-p producer)
                          (cl-incf calls))
                        (funcall pair-on producer range))))
-            (hel-surround-select-pair ?m :around 1))
+            (hel-test-press! "m a m"))
           (should (= calls 1))
           (should-not (boundp 'hel--surround-context)))))))
 
-(ert-deftest hel-surround-asymmetric-source-accepts-quotation-marks ()
-  "The asymmetric source accepts quotation marks as delimiters."
+(ert-deftest hel-surround-asymmetric-producer-accepts-quotation-marks ()
+  "The asymmetric producer accepts quotation marks as delimiters."
   (hel-test-with #'text-mode "«fo|o»"
-    (let* ((producer (funcall (hel-surround-asymmetric-source ?« ?») (point)))
+    (let* ((producer (hel-surround-asymmetric-producer ?« ?» (point)))
            (pair (hel-surround-pair-on producer (hel-char-range (point)))))
       (should (equal (hel-surround-pair-outer-bounds pair) '(1 . 6)))
       (should (equal (hel-surround-pair-text-bounds pair) '(2 . 5))))))
@@ -874,7 +1051,7 @@ finds the pair."
   "A temporary grammar preserves the buffer, point, syntax table and match data."
   (hel-test-with #'text-mode "‘don|’t (stop)’"
     (put-text-property (point-min) (point-max) 'read-only t)
-    (let* ((producer (funcall (hel-surround-asymmetric-source ?‘ ?’) (point)))
+    (let* ((producer (hel-surround-asymmetric-producer ?‘ ?’ (point)))
            (table (syntax-table))
            (pos (point))
            (text (buffer-string))
@@ -923,7 +1100,7 @@ finds the pair."
   (hel-test-with #'python-mode
       "prefix = 0\n\nresult = (\n    \"\"\"a ) \" b\"\"\"\n    + value|)"
     (syntax-propertize (point-max))
-    (let* ((producer (hel-surround-code-source (point)))
+    (let* ((producer (hel-surround-code-producer (point)))
            (pair (hel-surround-pair-on producer (hel-char-range (point)))))
       (should (equal (buffer-substring-no-properties
                       (hel-surround-pair-open-begin pair)
@@ -945,11 +1122,11 @@ finds the pair."
           (narrow-to-region 11 17)
           (should-not (hel-surround-pair-on producer '(11 . 12))))))))
 
-(ert-deftest hel-surround-code-source-prepares-explicit-angles ()
+(ert-deftest hel-surround-code-producer-prepares-explicit-angles ()
   "An explicit angle source supplies bracket syntax for comparison operators."
   (hel-test-with #'python-mode "a < b| > c;"
-    (let ((explicit (hel-surround-code-source (point) '((?< . ?>))))
-          (general (hel-surround-code-source (point))))
+    (let ((explicit (hel-surround-code-producer (point) '((?< . ?>))))
+          (general (hel-surround-code-producer (point))))
       (should (equal (hel-surround-pair-on explicit (hel-char-range (point)))
                      (hel-surround-pair-create 3 4 7 8)))
       (should-not (hel-surround-pair-on general (hel-char-range (point)))))))
@@ -992,7 +1169,7 @@ finds the pair."
   "Code pairs come from delimiter tokens, not arbitrary node bounds."
   (skip-unless (treesit-language-available-p 'c))
   (hel-test-with #'c-ts-mode "void f() { g(a + b|); }"
-    (let* ((producer (hel--surround-code-source (point)))
+    (let* ((producer (hel-surround-code-producer (point)))
            (pair (hel-surround-pair-on producer (hel-char-range (point)))))
       (should (hel-surround-treesit-producer-p producer))
       (should (equal (buffer-substring-no-properties
@@ -1053,7 +1230,7 @@ finds the pair."
   "A syntax-tree pair must keep both delimiters inside the accessible buffer."
   (skip-unless (treesit-language-available-p 'c))
   (hel-test-with #'c-ts-mode "void f() { g(fo|o); }"
-    (let* ((producer (hel--surround-code-source (point)))
+    (let* ((producer (hel-surround-code-producer (point)))
            (pair (hel-surround-pair-on producer (hel-char-range (point)))))
       (narrow-to-region (hel-surround-pair-open-end pair)
                         (hel-surround-pair-close-begin pair))
@@ -1078,11 +1255,11 @@ finds the pair."
                  (lambda (&rest _) (ert-fail "A native string boundary is not code"))))
         (should-not (hel-surround-pair-on producer (hel-char-range (point))))))))
 
-(ert-deftest hel-surround-tree-source-miss-is-not-syntax-fallback ()
+(ert-deftest hel-surround-tree-producer-miss-is-not-syntax-fallback ()
   "A tree lookup with no delimiter pair does not try syntax-table matching."
   (skip-unless (treesit-language-available-p 'c))
   (hel-test-with #'c-ts-mode "int x = a + b|;"
-    (let ((producer (hel-surround-code-source (point)))
+    (let ((producer (hel-surround-code-producer (point)))
           (pair-on (symbol-function 'hel-surround-pair-on)))
       (should (hel-surround-treesit-producer-p producer))
       (cl-letf (((symbol-function 'hel-surround-pair-on)
@@ -1113,7 +1290,7 @@ finds the pair."
                      ('string (when (and (<= 2 pos) (< pos 7)) '(2 . 7))))))
                 ((symbol-function 'hel--bounds-of-syntax-string-at)
                  (lambda (&rest _) (ert-fail "Surround called private string helper"))))
-        (let* ((producer (hel-surround-closest-source 4))
+        (let* ((producer (hel-surround-any-pair-producer 4))
                (pair (hel-surround-pair-on producer (hel-char-range 4)))
                (parent (hel-surround-pair-on producer (hel-surround-pair-outer-bounds pair)))
                (outer (hel-surround-pair-on producer (hel-surround-pair-outer-bounds parent))))

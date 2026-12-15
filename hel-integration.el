@@ -265,11 +265,8 @@ in the command loop, and the secondary cursors can pick up on those instead."
 
 (defun hel--emacs-lisp-mode-h ()
   ;; The legacy quotes `like this' of docstrings and comments.
-  (let ((source (hel-surround-raw-search-source "`" "'")))
-    (setq-local hel-surround-alist
-                `((?` :delimiters ("`" . "'") :source ,source)
-                  (?' :delimiters ("`" . "'") :source ,source)
-                  ,@hel-surround-alist)))
+  (setf (alist-get ?` hel-surround-alist) '(:delimiters ("`" . "'")))
+  (setf (alist-get ?' hel-surround-alist) '(:delimiters ("`" . "'")))
   ;;
   ;; Teach `imenu' about Hel macros.
   (dolist (i (eval-when-compile
@@ -717,10 +714,12 @@ a table separates words."
                '(("^\\(?:C-c w\\|C-w\\) C-[a-z]" . nil) . ignore))
   (let ((regexp (eval-when-compile
                   (regexp-opt (-map #'symbol-name
-                                    '(hel-mark-around-surround
+                                    '(digit-argument
+                                      negative-argument
+                                      hel-mark-around-surround
                                       hel-mark-inner-surround))))))
     (add-to-list 'which-key-replacement-alist
-                 `((nil . ,regexp) . ignore))))
+                 `(("^m " . ,regexp) . ignore))))
 
 ;;;; widget
 

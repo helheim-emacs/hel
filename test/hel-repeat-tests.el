@@ -38,14 +38,30 @@
   (hel-repeat-test-with "[|one] [two]"
     (hel-test-press! "mr]}")
     (let ((answers (hel--repeat-command-reader-results hel--last-edit)))
-      (should (eq (alist-get '("read-char" "Replace pair: ")
-                             answers nil nil #'equal)
-                  ?\]))
-      (should (eq (alist-get '("read-char" "With pair: ")
+      (should (eq (hel--repeat-command-event hel--last-edit) ?\]))
+      (should (eq (alist-get '("read-key" "With pair: ")
                              answers nil nil #'equal)
                   ?})))
     (hel-test-goto "two")
     (hel-test-press! ".")
+    (should (equal (buffer-string) "{one} {two}"))))
+
+(ert-deftest hel-repeat-replacement-newlines-and-tags ()
+  (hel-repeat-test-with "[|one] [two]"
+    (hel-test-press! "m r ] RET")
+    (hel-test-goto "two")
+    (hel-test-press! ".")
+    (should (equal (buffer-string) "\none\n\ntwo\n")))
+  (hel-repeat-test-with "<a>|one</a> <a>two</a>"
+    (hel-test-press! "m r x a RET b RET")
+    (hel-test-goto "two")
+    (hel-test-press! ".")
+    (should (equal (buffer-string) "<b>one</b> <b>two</b>"))))
+
+(ert-deftest hel-repeat-replacement-shares-input-across-cursors ()
+  (hel-repeat-test-with "[|one] [two]"
+    (hel-test-add-secondary-cursor 8)
+    (hel-test-press! "m r ] }")
     (should (equal (buffer-string) "{one} {two}"))))
 
 (ert-deftest hel-repeat-add-surround ()
@@ -76,6 +92,32 @@
     (should (equal (hel-test-selection) "two"))
     (hel-test-press! ".")
     (should (equal (buffer-string) "ONE TWO three"))))
+
+(ert-deftest hel-repeat-surround-selection-commands ()
+  (pcase-dolist (`(,key ,input ,inner ,around ,suffix)
+                 '(("\"" "\"|one\" \"two\"" "two" "\"two\"" surround)
+                   ("'" "'|one' 'two'" "two" "'two'" surround)
+                   ("`" "`|one` `two`" "two" "`two`" surround)
+                   ("(" "(|one) (two)" "two" "(two)" surround)
+                   ("]" "[|one] [two]" "two" "[two]" surround)
+                   ("}" "{|one} {two}" "two" "{two}" surround)
+                   (">" "<|one> <two>" "two" "<two>" surround)
+                   ("b" "(|one) [two]" "two" "[two]" brackets)
+                   ("q" "'|one' \"two\"" "two" "\"two\"" quotation)
+                   ("m" "(|one) \"two\"" "two" "\"two\"" closest-pair)
+                   ("!" "!|one! !two!" "two" "!two!" surround)))
+    (dolist (kind '(inner around))
+      (ert-info ((format "%s selection for %s" kind key))
+        (hel-repeat-test-with input
+          (hel-test-press! (concat (if (eq kind 'inner) "m i " "m a ") key))
+          (let ((record hel--last-selection-command))
+            (should (eq (hel--repeat-command-symbol record)
+                        (intern (format "hel-mark-%s-%s" kind suffix))))
+            (should (eq (hel--repeat-command-event record) (aref key 0)))
+            (hel-test-goto "two")
+            (hel-test-press! "M-.")
+            (should (equal (hel-test-selection) (if (eq kind 'inner) inner around)))
+            (should (eq hel--last-selection-command record))))))))
 
 (ert-deftest hel-repeat-selection-original-event ()
   (hel-repeat-test-with "!|one! !two!"
@@ -521,14 +563,6 @@
       (should (equal (hel-selections) selections))
       (should (equal command hel--last-edit))
       (should (equal (buffer-string) "{one} bare two")))))
-
-(ert-deftest hel-repeat-destination-surround-configuration ()
-  (hel-repeat-test-with "|one two"
-    (hel-test-press! "miwms\"")
-    (hel-test-goto "two")
-    (let ((hel-surround-alist (cons '(?\" :delimiters ("<" . ">")) hel-surround-alist)))
-      (hel-test-press! "miw.")
-      (should (equal (buffer-string) "\"one\" <two>")))))
 
 (ert-deftest hel-repeat-sentence-edge ()
   (hel-repeat-test-with "|One.  Two.  Three."

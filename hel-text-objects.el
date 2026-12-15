@@ -67,6 +67,7 @@
 
 ;;; Motions
 
+;; TODO: remove
 (cl-defun hel-sexp-motion (&optional (count 1))
   "Move point COUNT sexps forward, or backward when COUNT is negative.
 Return the part of COUNT that is left to move, with the sign of COUNT."
@@ -82,6 +83,7 @@ Return the part of COUNT that is left to move, with the sign of COUNT."
       (ignore-errors
         (forward-sexp dir)))))
 
+;; TODO: remove
 (cl-defun hel-forward-sexp-only (&optional (count 1))
   "Move forward across COUNT balanced expressions (sexps).
 Hel binds `forward-sexp-function' to this function during its own sexp motions.

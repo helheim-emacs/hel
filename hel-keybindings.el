@@ -170,9 +170,6 @@ use it."
 
   ;; Surround
   "m m" #'hel-jump-to-match-item
-  "m s" #'hel-surround
-  "m d" #'hel-surround-delete
-  "m r" #'hel-surround-change
 
   ;; Search
   "/"   #'hel-search-forward
@@ -306,8 +303,8 @@ use it."
   "m i p"  #'hel-mark-paragraph
   "m a p"  #'hel-mark-around-paragraph
 
-  "m b"    #'hel-mark-inner-surround
-  "m q"    #'hel-mark-inner-surround
+  "m b"    #'hel-mark-inner-brackets
+  "m q"    #'hel-mark-inner-quotes
 
   "m \""   #'hel-mark-inner-surround
   "m '"    #'hel-mark-inner-surround
@@ -333,9 +330,9 @@ use it."
   "m _"    #'hel-mark-inner-surround
   "m ,"    #'hel-mark-inner-surround
 
-  "m i m"  #'hel-mark-inner-surround
-  "m i b"  #'hel-mark-inner-surround
-  "m i q"  #'hel-mark-inner-surround
+  "m i m"  #'hel-mark-inner-any-pair
+  "m i b"  #'hel-mark-inner-brackets
+  "m i q"  #'hel-mark-inner-quotes
 
   "m i \"" #'hel-mark-inner-surround
   "m i '"  #'hel-mark-inner-surround
@@ -361,9 +358,9 @@ use it."
   "m i _"  #'hel-mark-inner-surround
   "m i ,"  #'hel-mark-inner-surround
 
-  "m a m"  #'hel-mark-around-surround
-  "m a b"  #'hel-mark-around-surround
-  "m a q"  #'hel-mark-around-surround
+  "m a m"  #'hel-mark-around-any-pair
+  "m a b"  #'hel-mark-around-brackets
+  "m a q"  #'hel-mark-around-quotes
 
   "m a \"" #'hel-mark-around-surround
   "m a '"  #'hel-mark-around-surround
@@ -424,6 +421,48 @@ use it."
   "m a 7"  #'digit-argument
   "m a 8"  #'digit-argument
   "m a 9"  #'digit-argument)
+
+;;;; Surround maps
+
+(defvar-keymap hel-surround-map
+  :doc "Commands that surround the selection."
+  :name "Surround"
+  "<t>"      #'hel-surround
+  "x"        #'hel-surround-with-tag
+  "RET"      #'hel-surround-with-newlines
+  "<return>" #'hel-surround-with-newlines
+  "C-g"      #'keyboard-quit
+  "ESC"      #'keyboard-quit
+  "<escape>" #'keyboard-quit)
+
+(defvar-keymap hel-surround-delete-map
+  :doc "Commands that delete the delimiters at the cursor."
+  :name "Delete pair"
+  "<t>"      #'hel-surround-delete
+  "m"        #'hel-surround-delete-any-pair
+  "b"        #'hel-surround-delete-any-brackets
+  "q"        #'hel-surround-delete-any-quotes
+  "x"        #'hel-surround-delete-tag
+  "C-g"      #'keyboard-quit
+  "ESC"      #'keyboard-quit
+  "<escape>" #'keyboard-quit)
+
+(defvar-keymap hel-surround-replace-map
+  :doc "Commands that replace the delimiters at the cursor."
+  :name "Replace pair"
+  "<t>"      #'hel-surround-replace
+  "m"        #'hel-surround-replace-any-pair
+  "b"        #'hel-surround-replace-any-brackets
+  "q"        #'hel-surround-replace-any-quotes
+  "x"        #'hel-surround-replace-tag
+  "C-g"      #'keyboard-quit
+  "ESC"      #'keyboard-quit
+  "<escape>" #'keyboard-quit)
+
+(hel-keymap-global-set :state 'normal
+  "m s" hel-surround-map
+  "m d" hel-surround-delete-map
+  "m r" hel-surround-replace-map)
 
 ;;; Emacs state
 

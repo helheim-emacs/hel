@@ -1509,15 +1509,12 @@ them; a pair is not a single character.
 
 ** Finding a pair
 
-~hel-surround-alist~ gives each key character its lookup and insertion
-rules. The first entry for a key wins. Its =:source= is a function or a
-list of functions of a position. Each returns a /pair producer/ or nil if
-it does not apply there. The first source to return a producer wins.
-A producer finds the pair at a character and the parent of a pair it found.
-With no source configured, a character pairs with itself, as in =*bold*=.
-If every configured source returns nil, lookup does not fall back to the
-literal key. The table is buffer-local: Emacs Lisp maps =`= and ='= to the
-legacy quotes =`like this'=, and Org maps =*=, =/=, =_= and =+= to its emphasis.
+Commands choose the pair producer directly. Lookup is independent of insertion
+and whitespace behavior, so a mode can customize one without changing the
+others. A producer finds the pair at a character and the parent of a pair it
+found. Literal-character commands find that character on both sides, as in
+=*bold*=. Emacs Lisp uses legacy quotes =`like this'=, and the Org extension
+uses its emphasis parser for =*=, =/=, =_= and =+=.
 
 The innermost pair containing the cursor character wins. Every character
 of its delimiters belongs to it; the character after the closing
@@ -1640,58 +1637,63 @@ to the matching bracket.
 
 ** Surround
 
-=ms= wraps the selection in the delimiters of a key, and a bare cursor
-wraps its character, as a selection of one character, and stays on it.
-For an inline wrap of a selection longer than one character, =ms= leaves
-whitespace at the edges outside the delimiters. The selection follows the
-wrapped text and keeps its direction if it still covers more than one
-character. A selection of whitespace alone stays intact because trimming
-it would leave nothing to wrap.
-=ms RET= inserts a newline at each selection edge without trimming whitespace
-or changing indentation, so a linewise selection gains one empty line on each
-side while its text stays intact.
-=md= deletes the delimiters of a pair, and =mr= replaces them with those
-of another key. Both find the pair at the cursor character, even when
-the selection covers more than one character.
-The key's =:delimiters= in ~hel-surround-alist~ are two strings or a
-function that returns them. Its =:padding= is the whitespace between a
-delimiter and the text. Without an insertion rule, the key character goes
-on both sides, regardless of the lookup rule. =msb= and =msq= have explicit
-insertion rules: they wrap in parentheses and double quotes, respectively,
-without padding. As replacement keys, =b= and =q= insert the same delimiters
-without changing the layout. =mdb= / =mrb= and =mdq= / =mrq= find the
-innermost brackets and quotes, respectively.
+=ms= wraps the selection in the delimiters of a key, and a bare cursor wraps its
+character, as a selection of one character, and stays on it. For an inline wrap
+of a selection longer than one character, =ms= leaves whitespace at the edges
+outside the delimiters. The selection follows the wrapped text and keeps its
+direction if it still covers more than one character. A selection of whitespace
+alone stays intact because trimming it would leave nothing to wrap. =ms RET=
+inserts a newline at each selection edge, so a linewise selection gains one
+empty line on each side. It reindents the selected text and the lines split at
+its edges according to the major mode, so the result fits its context, including
+any text after the closing newline. =md= deletes the delimiters of a pair, and
+=mr= replaces them with those of another key. Both find the pair at the cursor
+character, even when the selection covers more than one character. The =ms=,
+=md= and =mr= keymaps bind editing commands. Opening bracket insertion adds
+inner spaces inline and puts the delimiters on separate lines for a line
+selection. Closing bracket insertion stays tight. Tag insertion is tight inline
+and uses separate delimiter lines for a line selection. The selection's layout,
+together with the key's boolean padding setting determines insertion layout.
+Ordinary delimiter settings are shared in an alist; tags and newline actions
+remain separate commands in the keymaps.
 
-| =:padding= | =ms= on an inline selection | =ms= on a linewise selection | Keys        |
-|------------+-----------------------------+------------------------------+-------------|
-| nil        | =(foo)=                     | =(foo)=                      | =)=, quotes |
-| =t=        | =( foo )=                   | each delimiter on its line   | =( [ { <=   |
-| =linewise= | =<a>foo</a>=                | each delimiter on its line   | =x=         |
+Replacement reads the requested character's delimiter strings from the ordinary
+surround settings, ignoring padding. Either character of a configured asymmetric
+pair gives its opening and closing strings. Unconfigured characters go on both
+sides, including =b=, =q=, =m= and =x=. Only =mrx= reads a new HTML tag and
+replaces an existing tag pair; ordinary replacement does not read tag input.
+=mdb= / =mrb= and =mdq= / =mrq= find the innermost brackets and quotes,
+respectively.
 
-The padding is the rule of vim-surround: an opening bracket means the
-brackets with the whitespace inside them, and a closing bracket the bare
-brackets. So =ms(= inserts =( foo )= and =ms)= =(foo)=, and =md(= turns
-=( foo )= into =foo=, and =md)= into = foo =. The pair itself always holds
-the bare brackets, so one producer serves both keys.
+=C-g= and Escape cancel a surround prefix or a delimiter prompt without making
+an edit. Unsupported events cannot become literal delimiters.
 
-- *=md= deletes what goes with a delimiter.* A delimiter alone on its line
-  goes with its whole line, for every key: =md{= and =md}= on braces on
-  lines of their own leave no empty lines. Otherwise, with =:padding t=,
-  the delimiter takes the blanks next to it inside the pair. No blanks stay
-  at the end of a line, as after =if (x) {= loses its brace. When insertion
-  and lookup agree and =md= finds the inserted pair, =ms= then =md= with the
-  same key removes that pair and its padding.
-- *=mr= changes only the delimiters.* The layout of the pair already exists,
-  so =mr([= turns =(foo)= into =[foo]= and =( foo )= into =[ foo ]=, and
-  brackets on lines of their own stay there. A selection within the
-  delimiters stays on the same text. Here Hel departs from
-  vim-surround, whose =cs([= adds spaces.
-- *Indentation follows the mode.* After a linewise =ms=, and after =md=
-  removes the line of a delimiter, a mode derived from ~prog-mode~ indents
-  the text again: the text moved one level, and the mode knows by how much.
-  Any other mode keeps the indentation of the text exactly, as of a code
-  block pasted into Markdown, and a linewise =ms= puts each delimiter line
-  at the least indentation of the text.
+Insertion padding follows vim-surround: =ms(= inserts =( foo )= and =ms)=
+inserts =(foo)=. Deletion always removes padding: both =md(= and =md)= turn
+=( foo )= into =foo=, regardless of the insertion padding setting. The pair
+itself always holds the bare brackets, so one producer serves both keys.
+
+- *=md= deletes what goes with a delimiter.* A delimiter alone on its line goes
+  with its whole line, for every key: =md{= and =md}= on braces on lines of
+  their own leave no empty lines. Otherwise, every deletion command takes
+  adjacent inner blanks, so deleting a pair leaves its text without padding.
+  No blanks stay at the end of a line, as after =if (x) {= loses its brace. When
+  insertion and lookup agree and =md= finds the inserted pair, =ms= then =md=
+  with the same key removes that pair and its padding.
+- *=mr= changes only the delimiters.* The layout of the pair already exists, so
+  =mr([= turns =(foo)= into =[foo]= and =( foo )= into =[ foo ]=, and brackets
+  on lines of their own stay there. A selection within the delimiters stays on
+  the same text. Here Hel departs from vim-surround, whose =cs([= adds spaces.
+  With Enter as the replacement key, each delimiter becomes a newline and the
+  affected lines are reindented, as with =ms RET=. Empty pairs work the same
+  way because replacement edits the delimiter spans, not a selection of their
+  contents.
+- *Indentation follows the mode.* After a linewise =ms=, and after =md= removes
+  the line of a delimiter, a mode derived from ~prog-mode~ indents the text
+  again: the text moved one level, and the mode knows by how much. Any other
+  mode keeps the indentation of the text exactly, as of a code block pasted into
+  Markdown, and a linewise =ms= puts each delimiter line at the least
+  indentation of the text.
 
 ** Quotes
 

@@ -1759,37 +1759,105 @@ COUNT, go on to the start of the COUNT-th comment."
 
 ;;;; Mark pairs
 
-(defun hel--last-command-char ()
-  "Return the character of the last key that ran the command, or nil."
-  (if (characterp last-command-event)
-      last-command-event
-    (get last-command-event 'ascii-character)))
-
-;; mi* and the other characters
+;; mi
 (hel-define-command hel-mark-inner-surround (count)
-  "Select the text inside the pair named by the last key.
-The key finds its pair through `hel-surround-alist'. A character without
-a source pairs with itself. COUNT goes COUNT - 1 pairs outward when the
-pairs nest."
+  "Select inside the pair delimited by the invoking character.
+COUNT is a positive nesting count; stop at the outermost available pair."
   :multiple-cursors t
   :merge-selections t
   :repeat selection
   (interactive "p")
-  (when-let* ((char (hel--last-command-char)))
-    (hel-surround-select-pair char :inner count)))
+  (let* ((selection (hel-selection))
+         (producer (hel-find-surround-producer
+                    (hel--surround-event-char last-command-event)
+                    (hel-selection-head selection))))
+    (hel-surround-select-pair selection producer :inner count)))
 
-;; ma* and the other characters
+;; ma
 (hel-define-command hel-mark-around-surround (count)
-  "Select the pair named by the last key, including its delimiters.
-The key finds its pair through `hel-surround-alist'. A character without
-a source pairs with itself. COUNT goes COUNT - 1 pairs outward when the
-pairs nest."
+  "Select around the pair delimited by the invoking character.
+COUNT is a positive nesting count; stop at the outermost available pair."
   :multiple-cursors t
   :merge-selections t
   :repeat selection
   (interactive "p")
-  (when-let* ((char (hel--last-command-char)))
-    (hel-surround-select-pair char :around count)))
+  (let* ((selection (hel-selection))
+         (producer (hel-find-surround-producer
+                    (hel--surround-event-char last-command-event)
+                    (hel-selection-head selection))))
+    (hel-surround-select-pair selection producer :around count)))
+
+;; mib
+(hel-define-command hel-mark-inner-brackets (count)
+  "Select inside the innermost code brackets at the cursor.
+COUNT is a positive nesting count; stop at the outermost available pair."
+  :multiple-cursors t
+  :merge-selections t
+  :repeat selection
+  (interactive "p")
+  (let* ((selection (hel-selection))
+         (producer (hel-surround-code-producer (hel-selection-head selection))))
+    (hel-surround-select-pair selection producer :inner count)))
+
+;; miq
+(hel-define-command hel-mark-inner-quotes (count)
+  "Select inside the innermost quotation at the cursor.
+COUNT is a positive nesting count; stop at the outermost available pair."
+  :multiple-cursors t
+  :merge-selections t
+  :repeat selection
+  (interactive "p")
+  (let* ((selection (hel-selection))
+         (producer (hel-surround-any-quote-producer (hel-selection-head selection))))
+    (hel-surround-select-pair selection producer :inner count)))
+
+;; mim
+(hel-define-command hel-mark-inner-any-pair (count)
+  "Select inside the closest delimiter pair at the cursor.
+COUNT is a positive nesting count; stop at the outermost available pair."
+  :multiple-cursors t
+  :merge-selections t
+  :repeat selection
+  (interactive "p")
+  (let* ((selection (hel-selection))
+         (producer (hel-surround-any-pair-producer (hel-selection-head selection))))
+    (hel-surround-select-pair selection producer :inner count)))
+
+;; mab
+(hel-define-command hel-mark-around-brackets (count)
+  "Select around the innermost code brackets at the cursor.
+COUNT is a positive nesting count; stop at the outermost available pair."
+  :multiple-cursors t
+  :merge-selections t
+  :repeat selection
+  (interactive "p")
+  (let* ((selection (hel-selection))
+         (producer (hel-surround-code-producer (hel-selection-head selection))))
+    (hel-surround-select-pair selection producer :around count)))
+
+;; maq
+(hel-define-command hel-mark-around-quotes (count)
+  "Select around the innermost quotation at the cursor.
+COUNT is a positive nesting count; stop at the outermost available pair."
+  :multiple-cursors t
+  :merge-selections t
+  :repeat selection
+  (interactive "p")
+  (let* ((selection (hel-selection))
+         (producer (hel-surround-any-quote-producer (hel-selection-head selection))))
+    (hel-surround-select-pair selection producer :around count)))
+
+;; mam
+(hel-define-command hel-mark-around-any-pair (count)
+  "Select around the closest delimiter pair at the cursor.
+COUNT is a positive nesting count; stop at the outermost available pair."
+  :multiple-cursors t
+  :merge-selections t
+  :repeat selection
+  (interactive "p")
+  (let* ((selection (hel-selection))
+         (producer (hel-surround-any-pair-producer (hel-selection-head selection))))
+    (hel-surround-select-pair selection producer :around count)))
 
 ;;;; Expand selection
 
@@ -1887,108 +1955,219 @@ selection."
     (hel--tree-select-all-children producer)))
 
 ;;; Surround
+;;;; Surround with
 
 ;; ms
-(hel-define-command hel-surround ()
-  (format "Enclose the selection with the delimiters of a key.
-Read the key, see `hel-surround-alist'. A bare cursor encloses the
-character under it.
-
-RET inserts a newline at each edge of the selection, keeping its whitespace
-and indentation. A linewise selection gains an empty line on each side.
-
-Left brackets — `(', `[', `{' — add a space between each bracket and the
-region. With a linewise selection (made with \"x\"), they put each
-bracket on a line of its own instead.
-
-Right brackets — `)', `]', `}' — are inserted tightly, and leave out
-the spaces and the line break at the edges of the region.
-
-%s -- surround the region with an HTML tag: type “div class=\"box\"”​ and
-the region is wrapped in <div class=\"box\"> and </div>. With a linewise
-selection (made with %s), the tags go on lines of their own.
-
-When brackets or tags go on separate lines, a programming mode indents
-the region and delimiters by its rules. In other modes the region keeps
-its indentation, and the delimiter lines take its least indentation."
-          (propertize "m s x" 'face 'help-key-binding)
-          (propertize "x" 'face 'help-key-binding))
+(hel-define-command hel-surround (left right &optional padding?)
+  "Enclose the selection in LEFT and RIGHT delimiters.
+With PADDING? non-nil, add inner spaces or use separate delimiter lines
+for a line selection."
   :multiple-cursors t
   :repeat edit
-  (interactive)
-  (when-let* ((selection (hel-selection))
-              ((not (hel-selection-empty-p selection)))
-              (key (read-char "Surround: " t)))
-    (-let* ((delimiters (hel-surround--delimiters key))
-            (padding (hel-surround--padding key))
-            (linewise? (and padding
-                            (hel-line-selection-p selection)))
-            ((begin . end) (if (or linewise? (= key ?\r))
-                               (hel-selection-bounds selection)
-                             ;; else
-                             (->> selection
-                                  (hel-trim-whitespace-from-selection)
-                                  (hel-selection-bounds)))))
+  (interactive (-let* ((char (hel--surround-event-char last-command-event))
+                       ((left . right) (hel--surround-delimiters char))
+                       (padding? (-> (alist-get char hel-surround-alist)
+                                    (plist-get :padding))))
+                 (list left right padding?)))
+  (let* ((selection (hel-selection))
+         (linewise? (and padding? (hel-line-selection-p selection)))
+         (selection (if linewise?
+                        selection
+                      (hel-trimmed-selection selection))))
+    (unless (hel-selection-empty-p selection)
+      (apply #'hel-select selection)
       (hel-save-selection
-        (hel-surround-wrap begin end delimiters padding linewise?)))
+        (hel-surround-wrap (hel-selection-bounds selection)
+                           left right padding? linewise?))
+      (hel-extend-selection -1))))
+
+;; msx
+(hel-define-command hel-surround-with-tag ()
+  "Read an HTML tag and enclose the selection in its opening and closing tags.
+For a line selection, put each tag on its own line instead."
+  :multiple-cursors t
+  :repeat edit
+  (interactive "*")
+  (-let* (((left . right) (hel-surround-read-tag "Tag: "))
+          (selection (if (hel-line-selection-p)
+                         (hel-selection)
+                       (hel-trimmed-selection))))
+    (unless (hel-selection-empty-p selection)
+      (apply #'hel-select selection)
+      (hel-save-selection
+        (hel-surround-wrap (hel-selection-bounds selection) left right
+                           nil (hel-line-selection-p selection)))
+      (hel-extend-selection -1))))
+
+;; ms Enter
+(hel-define-command hel-surround-with-newlines ()
+  "Surround the selection with newlines and reindent the affected lines."
+  :multiple-cursors t
+  :repeat edit
+  (interactive "*")
+  (when-let* ((selection (hel-selection))
+              ((not (hel-selection-empty-p selection))))
+    (-let [(begin . end) (hel-selection-bounds selection)]
+      (hel-save-selection
+        (goto-char end)
+        (insert "\n")
+        (let ((stop (copy-marker (line-end-position) t)))
+          (unwind-protect
+              (progn
+                (goto-char begin)
+                (insert "\n")
+                (indent-region begin stop))
+            (set-marker stop nil)))))
     (hel-extend-selection -1)))
+
+;;;; Delete surround
 
 ;; md
 (hel-define-command hel-surround-delete ()
-  (format "Delete the pair of delimiters at the cursor.
-Read the key of the pair, see `hel-surround-alist'. A delimiter alone on its
-line goes with its line, and a programming mode then indents the text again.
-A left bracket also deletes the spaces inside the brackets, and a right bracket
-deletes only the brackets.
-
-%s -- delete an HTML tag: type “div​” and the enclosing
-
-  <div class=\"box\">
-    ....
-  </div>
-
-will be removed. An empty prompt deletes the nearest enclosing tag."
-          (propertize "m d x" 'face 'help-key-binding))
+  "Delete the pair delimited by the invoking character at the cursor."
   :multiple-cursors t
   :repeat edit
-  (interactive)
-  (when-let* ((char (read-char "Delete pair: " t))
-              (pos (hel-selection-head))
-              (producer (hel-find-surround-producer char pos))
-              (pair (hel-surround-pair-on producer (hel-char-range pos))))
-    (let* ((pair (hel-surround-widen pair (hel-surround--padding char)))
-           (lines? (hel--pair-on-own-lines-p pair))
-           (text-begin (copy-marker (hel-surround-pair-open-end pair)))
-           (text-end (copy-marker (hel-surround-pair-close-begin pair)))
-           (deactivate-mark nil))
-      (hel-surround-replace pair '("" . ""))
-      (when (and lines? (derived-mode-p 'prog-mode))
-        (indent-region text-begin text-end))
-      (set-marker text-begin nil)
-      (set-marker text-end nil))))
+  (interactive "*")
+  (let* ((char (hel--surround-event-char last-command-event))
+         (pos (hel-selection-head))
+         (producer (hel-find-surround-producer char pos)))
+    (-some-> (hel-surround-pair-on producer (hel-char-range pos))
+      (hel-surround-delete-pair))))
+
+;; mdb
+(hel-define-command hel-surround-delete-any-brackets ()
+  "Delete the innermost code brackets at the cursor."
+  :multiple-cursors t
+  :repeat edit
+  (interactive "*")
+  (let* ((pos (hel-selection-head))
+         (producer (hel-surround-code-producer pos)))
+    (-some-> (hel-surround-pair-on producer (hel-char-range pos))
+      (hel-surround-delete-pair))))
+
+;; mdq
+(hel-define-command hel-surround-delete-any-quotes ()
+  "Delete the innermost quotation at the cursor."
+  :multiple-cursors t
+  :repeat edit
+  (interactive "*")
+  (let* ((pos (hel-selection-head))
+         (producer (hel-surround-any-quote-producer pos)))
+    (-some-> (hel-surround-pair-on producer (hel-char-range pos))
+      (hel-surround-delete-pair))))
+
+;; mdm
+(hel-define-command hel-surround-delete-any-pair ()
+  "Delete the closest delimiter pair at the cursor."
+  :multiple-cursors t
+  :repeat edit
+  (interactive "*")
+  (let* ((pos (hel-selection-head))
+         (producer (hel-surround-any-pair-producer pos)))
+    (-some-> (hel-surround-pair-on producer (hel-char-range pos))
+      (hel-surround-delete-pair))))
+
+;; mdx
+(hel-define-command hel-surround-delete-tag ()
+  "Read a tag name and delete the enclosing tags of that name.
+An empty name matches the enclosing tags of any name."
+  :multiple-cursors t
+  :repeat edit
+  (interactive "*")
+  (let* ((pos (hel-selection-head))
+         (producer (hel-surround-tag-producer-create
+                    (string-trim (read-string "Find tag: ")))))
+    (-some-> (hel-surround-pair-on producer (hel-char-range pos))
+      (hel-surround-delete-pair))))
+
+;;;; Replace surround
+
+(defun hel-surround-replace-pair-interactively (pair)
+  "Read new delimiters and replace PAIR without changing its contents.
+Enter replaces the delimiters with newlines and reindents the affected lines."
+  (hel-save-selection
+    (atomic-change-group
+      (pcase (read-key "With pair: " t)
+        ((or ?\C-g ?\e 'escape)
+         (keyboard-quit))
+        ((or ?\r 'return)
+         (hel--surround-replace-with-newlines pair))
+        ((app hel--surround-event-char char)
+         (hel-surround-replace-pair pair (hel--surround-delimiters char)))))))
+
+(defun hel--surround-replace-with-newlines (pair)
+  "Replace PAIR's delimiters with newlines and reindent the affected lines."
+  (let ((stop (copy-marker (save-excursion
+                             (goto-char (hel-surround-pair-close-end pair))
+                             (line-end-position))
+                           t)))
+    (unwind-protect
+        (progn
+          (hel-surround-replace-pair pair (cons "\n" "\n"))
+          (indent-region (hel-surround-pair-open-begin pair) stop))
+      (set-marker stop nil))))
 
 ;; mr
-(hel-define-command hel-surround-change ()
-  (format "Replace the pair of delimiters at the cursor.
-Read the key of the pair, then the replacement key or tag name; see
-`hel-surround-alist'. Only the delimiters change: the spaces and line
-breaks between them and the text stay.
+(hel-define-command hel-surround-replace ()
+  "Read new delimiters and replace the invoking character's pair at the cursor."
+  :multiple-cursors t
+  :repeat edit
+  (interactive "*")
+  (let* ((char (hel--surround-event-char last-command-event))
+         (pos (hel-selection-head))
+         (producer (hel-find-surround-producer char pos)))
+    (-some-> (hel-surround-pair-on producer (hel-char-range pos))
+      (hel-surround-replace-pair-interactively))))
 
-%s -- replace one HTML tag with another. Leave the old tag name empty
-to replace the nearest enclosing tags regardless of their name."
-          (propertize "m r x" 'face 'help-key-binding))
+;; mrb
+(hel-define-command hel-surround-replace-any-brackets ()
+  "Replace the innermost code brackets at the cursor."
+  :multiple-cursors t
+  :repeat edit
+  (interactive "*")
+  (let* ((pos (hel-selection-head))
+         (producer (hel-surround-code-producer pos)))
+    (-some-> (hel-surround-pair-on producer (hel-char-range pos))
+      (hel-surround-replace-pair-interactively))))
+
+;; mrq
+(hel-define-command hel-surround-replace-any-quotes ()
+  "Replace the innermost quotation at the cursor."
+  :multiple-cursors t
+  :repeat edit
+  (interactive "*")
+  (let* ((pos (hel-selection-head))
+         (producer (hel-surround-any-quote-producer pos)))
+    (-some-> (hel-surround-pair-on producer (hel-char-range pos))
+      (hel-surround-replace-pair-interactively))))
+
+;; mrm
+(hel-define-command hel-surround-replace-any-pair ()
+  "Replace the closest delimiter pair at the cursor."
+  :multiple-cursors t
+  :repeat edit
+  (interactive "*")
+  (let* ((pos (hel-selection-head))
+         (producer (hel-surround-any-pair-producer pos)))
+    (-some-> (hel-surround-pair-on producer (hel-char-range pos))
+      (hel-surround-replace-pair-interactively))))
+
+;; mrx
+(hel-define-command hel-surround-replace-tag ()
+  "Replace the old tag with the new one."
   :multiple-cursors t
   :repeat edit
   (interactive)
-  (when-let* ((char (read-char "Replace pair: " t))
-              (pos (hel-selection-head))
-              (producer (hel-find-surround-producer char pos))
-              (pair (hel-surround-pair-on producer (hel-char-range pos)))
-              (delimiters (pcase char
-                            (?x (hel-surround-read-tag "With tag: "))
-                            (_ (-> (read-char "With pair: " t)
-                                   (hel-surround--delimiters))))))
-    (hel-save-selection (hel-surround-replace pair delimiters))))
+  (let* ((selection (hel-selection))
+         (producer (hel-surround-tag-producer-create
+                    (string-trim (read-string "Find tag: ")))))
+    (when-let* ((pair (hel-surround-pair-on
+                       producer
+                       (hel-char-range (hel-selection-head selection)))))
+      (let ((delimiters (hel-surround-read-tag "Tag: ")))
+        (hel-save-selection
+          (atomic-change-group
+            (hel-surround-replace-pair pair delimiters)))))))
 
 ;;; Window navigation
 
