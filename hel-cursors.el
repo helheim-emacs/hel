@@ -52,6 +52,7 @@
 (defvar hel-local-mode)
 
 (declare-function hel-state-property "hel-core")
+(declare-function hel--window-selection "hel-core")
 
 ;;; Multiple cursors minor mode
 
@@ -753,11 +754,9 @@ In the selected window of a frame with focus, the overlay of WINDOW draws the
 shape that `hel--cursor-look' gives the role `main'. In every other window, and
 in the selected window of a frame without focus, it draws the shape of the role
 `other', with the face `hel-other-window-cursor', like the hollow cursor that
-Emacs draws there. The window that owns the buffer's selection keeps its box
-over the head character while its region is visible, even when another window
-is selected. Otherwise a non-selected window's box covers the character at its
-own point. When the look has no shape, or Hel is off in the buffer, WINDOW has
-no overlay of the main cursor.
+Emacs draws there. The box stays over the head character of WINDOW's selection,
+even when its region is not highlighted. When the look has no shape, or Hel is
+off in the buffer, WINDOW has no overlay of the main cursor.
 
 The selected window also paints the line selection of an empty line, see
 `hel--draw-main-line-overlay'."
@@ -772,10 +771,7 @@ The selected window also paints the line selection of an empty line, see
              (selection-visible? (or window-selected?
                                      (and highlight-nonselected-windows
                                           (eq window hel--selection-owner))))
-             (selection (hel--selection-from (window-point window)
-                                             (mark t)
-                                             (and selection-visible?
-                                                  (region-active-p))))
+             (selection (hel--window-selection window))
              (look (if (or window-selected? cursor-in-non-selected-windows)
                        (hel--cursor-look (if (and frame-selected? window-selected?)
                                              'main

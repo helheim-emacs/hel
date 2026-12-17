@@ -1497,6 +1497,26 @@ motions extend the selection."
     (set-marker (hel--window-selection-point saved) (window-point window))
     (set-marker (hel--window-selection-mark saved) mark)))
 
+(defun hel--window-selection (window)
+  "Return the selection of WINDOW in the current buffer.
+WINDOW must show the current buffer. Use the buffer's selection when WINDOW
+is selected or owns that selection. Otherwise use WINDOW's saved selection
+if it belongs to this buffer and its point matches WINDOW's point. Without
+that match, return a bare cursor at WINDOW's point: the saved mark would
+describe a selection that the user never made."
+  (let ((pos (window-point window))
+        (saved (window-parameter window 'hel--selection)))
+    (cond ((or (eq window (selected-window))
+               (eq window hel--selection-owner))
+           (hel--selection-from pos (mark t) (region-active-p)))
+          ((and saved
+                (eq (hel--window-selection-buffer saved) (current-buffer))
+                (eql (marker-position (hel--window-selection-point saved)) pos))
+           (hel--selection-from pos
+                                (marker-position (hel--window-selection-mark saved))
+                                (hel--window-selection-active saved)))
+          (t (hel--selection-from pos nil nil)))))
+
 (defun hel--restore-window-selection (window)
   "Give the current buffer the selection saved in WINDOW.
 The saved selection is out of date when it belongs to another buffer, or

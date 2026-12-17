@@ -554,8 +554,8 @@ box stays over the head character of the selection."
     (should (equal (hel-test-drawn-cursor-char)
                    '(3 4 hel-normal-state-main-cursor nil)))))
 
-(ert-deftest hel-cursor-box-follows-visible-selection-owner ()
-  "The selection owner's box covers its head while its region is visible."
+(ert-deftest hel-cursor-box-follows-selection-owner ()
+  "The selection owner's box covers its head even when its region is hidden."
   (hel-test-with #'fundamental-mode "a^bc|d"
     (let ((window (selected-window))
           (other (split-window)))
@@ -575,7 +575,42 @@ box stays over the head character of the selection."
             (let ((highlight-nonselected-windows nil))
               (hel-test-redisplay)
               (should (= (car (hel-test-drawn-cursor-char window))
-                         (window-point window))))))))))
+                         (if (< dir 0) 2 3)))
+              (should (= (overlay-get (alist-get window hel--main-cursor-overlays)
+                                     'priority)
+                         0)))))))))
+
+(ert-deftest hel-cursor-box-stays-on-head-in-another-buffer ()
+  "Selecting another buffer leaves the inactive cursor on the selection head."
+  (hel-test-with #'fundamental-mode "^excursion| rest"
+    (let ((window (selected-window))
+          (other (hel-selection-tests--split))
+          (highlight-nonselected-windows nil))
+      (with-temp-buffer
+        (set-window-buffer other (current-buffer))
+        (with-selected-window other
+          (hel-test-redisplay)
+          (should (equal (hel-test-drawn-cursor-char window)
+                         '(9 10 hel-other-window-cursor nil))))))))
+
+(ert-deftest hel-cursor-box-follows-saved-window-selection ()
+  "An inactive window keeps its box on the head of its saved selection."
+  (-each '(1 -1)
+    (lambda (dir)
+      (hel-test-with #'fundamental-mode "^excursion| rest"
+        (let ((window (selected-window))
+              (other (hel-selection-tests--split))
+              (highlight-nonselected-windows nil))
+          (hel-select (cons 1 10) dir)
+          (hel-test-press! "C-x o")
+          (should (eq (selected-window) other))
+          (hel-test-redisplay)
+          (should (= (car (hel-test-drawn-cursor-char window))
+                     (if (< dir 0) 1 9)))
+          ;; A moved point invalidates the saved selection.
+          (set-window-point window 12)
+          (hel-test-redisplay)
+          (should (= (car (hel-test-drawn-cursor-char window)) 12)))))))
 
 (ert-deftest hel-cursor-box-in-another-window-under-highlights ()
   "In another window the box lies under a highlight with a priority, as
