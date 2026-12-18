@@ -2596,6 +2596,72 @@ In this test the question is the guard of the test setup, which fails on it."
       (hel-test-press! "C-u")
       (should (= (hel-test--top-line) (1+ half))))))
 
+(ert-deftest hel-behaviour-scroll-page-preserves-column-with-line-numbers ()
+  "Page scrolling preserves the cursor column beside displayed line numbers."
+  (skip-unless (not noninteractive))
+  (-each '(0 40)
+    (lambda (hscroll)
+      (hel-test-with 'text-mode "|"
+        (insert (apply #'concat
+                       (make-list 300 (concat (make-string 200 ?x) "\n"))))
+        (goto-char (point-min))
+        (setq-local truncate-lines t
+                    display-line-numbers t
+                    auto-hscroll-mode nil)
+        (move-to-column (+ hscroll 12))
+        (set-window-hscroll nil hscroll)
+        (hel-test-redisplay)
+        (dotimes (_ 4)
+          (hel-test-press! "C-f")
+          (hel-test-redisplay)
+          (should (= (current-column) (+ hscroll 12))))
+        (dotimes (_ 4)
+          (hel-test-press! "C-b")
+          (hel-test-redisplay)
+          (should (= (current-column) (+ hscroll 12))))))))
+
+(ert-deftest hel-behaviour-scroll-without-display-coordinates ()
+  "Scrolling preserves multiple selections when their screen position is unknown."
+  (hel-test-with 'text-mode (concat "|" (hel-test--long-text))
+    (hel-test-add-secondary-cursor 9)
+    (let ((initial (hel-test-render))
+          (start (window-start)))
+      (cl-letf (((symbol-function 'pos-visible-in-window-p)
+                 (lambda (&rest _) nil)))
+        (hel-test-press! "C-f")
+        (should (= (window-start) start))
+        (should (equal (hel-test-render) initial))
+        (hel-test-press! "C-b")
+        (should (= (window-start) start))
+        (should (equal (hel-test-render) initial))))))
+
+(ert-deftest hel-behaviour-scroll-eye-level-with-horizontal-scroll ()
+  "Repositioning a line preserves point and horizontal scrolling."
+  (skip-unless (not noninteractive))
+  (-each '(0 60)
+    (lambda (column)
+      (-each '(2 15)
+        (lambda (row)
+          (hel-test-with 'text-mode "|"
+            (insert (apply #'concat
+                           (make-list 300 (concat (make-string 200 ?x) "\n"))))
+            (goto-char (point-min))
+            (setq-local truncate-lines t
+                        auto-hscroll-mode nil)
+            (forward-line 149)
+            (set-window-start nil (point))
+            (forward-line row)
+            (move-to-column column)
+            (set-window-hscroll nil 40)
+            (hel-test-redisplay)
+            (let ((initial (point)))
+              (hel-test-run #'hel-scroll-line-to-eye-level)
+              (hel-test-redisplay)
+              (should (= (point) initial))
+              (should (= (window-hscroll) 40))
+              (should (= (cadr (pos-visible-in-window-p (point) nil t))
+                         (/ (window-body-height nil t) 5))))))))))
+
 (ert-deftest hel-behaviour-scroll-half-page-count ()
   "A count of `C-d' sets the number of lines for this and later scrolls."
   (hel-test-with 'text-mode (concat "|" (hel-test--long-text))
