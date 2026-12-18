@@ -642,7 +642,8 @@ not describe SELECTION."
 
 (defun hel--selection-history-start ()
   "Return the selection before the first step, or nil without history."
-  (-some-> (-last-item hel-selection-history)
+  (-some-> hel-selection-history
+    (-last-item)
     (hel--selection-history-step-selection)))
 
 (defun hel--selection-history-repeat-state ()

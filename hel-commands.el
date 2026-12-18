@@ -525,9 +525,10 @@ of edits and ordinary word motions."
   :multiple-cursors nil
   :repeat edit
   (interactive "*")
-  (setq hel--selections-before-insert (hel-selections))
   (hel-with-each-cursor
-    (goto-char (car (hel-selection-bounds))))
+    (-let [(begin . end) (hel-selection-bounds)]
+      (goto-char begin)
+      (set-mark end)))
   (hel-insert-state 1))
 
 ;; a
@@ -538,35 +539,44 @@ typing stays on the last line of the selection."
   :multiple-cursors nil
   :repeat edit
   (interactive "*")
-  (setq hel--selections-before-insert (hel-selections))
   (hel-with-each-cursor
-    (let ((selection (hel-selection)))
-      (goto-char (cdr (hel-selection-bounds selection)))
-      (when (and (not (hel-selection-empty-p selection))
-                 (eq ?\n (char-before)))
+    (-let [(selection &as (begin . end)) (hel-selection)]
+      (set-mark begin)
+      (goto-char end)
+      (setq hel--insert-head-inclusive?
+            (and (not (hel-selection-empty-p selection))
+                 (eq ?\n (char-before))))
+      (when hel--insert-head-inclusive?
         (backward-char))))
   (hel-insert-state 1))
 
 ;; I
-(hel-define-command hel-insert-line ()
-  "Switch to insert state at beginning of current line."
+(hel-define-command hel-insert-line (&optional extend)
+  "Switch to Insert state at the first non-blank char of the current line.
+When EXTEND is non-nil, keep the selection's anchor, so the selection
+extends to that char."
   :multiple-cursors nil
   :repeat edit
-  (interactive "*")
-  (hel--insert-or-append-on-line -1))
+  (interactive (progn
+                 (barf-if-buffer-read-only)
+                 (list hel-extend-selection)))
+  (hel--insert-or-append-on-line -1 extend))
 
 ;; A
-(hel-define-command hel-append-line ()
-  "Switch to Insert state at the end of the current line."
+(hel-define-command hel-append-line (&optional extend)
+  "Switch to Insert state at the end of the current line.
+When EXTEND is non-nil, keep the selection's anchor, so the selection
+extends to the end of the line."
   :multiple-cursors nil
   :repeat edit
-  (interactive "*")
-  (hel--insert-or-append-on-line 1))
+  (interactive (progn (barf-if-buffer-read-only) (list hel-extend-selection)))
+  (hel--insert-or-append-on-line 1 extend))
 
-(defun hel--insert-or-append-on-line (direction)
-  "Switch to insert state at beginning or end of current line
-depending on DIRECTION."
-  (setq hel--selections-before-insert (hel-selections))
+(defun hel--insert-or-append-on-line (dir extend?)
+  "Enter Insert at the first non-blank char or end of the current line.
+When EXTEND? is non-nil, keep the selection's anchor, so moving to a line
+edge extends the selection. DIR is -1 for the first non-blank char and 1
+for the end of the line."
   ;; Remain only one cursor on each line.
   (when hel-multiple-cursors-mode
     (hel-with-main-cursor-as-secondary
@@ -582,9 +592,20 @@ depending on DIRECTION."
                   (hel--delete-secondary-cursor cursor)
                 (setq current-line line))))))))
   (hel-with-each-cursor
-    (if (< direction 0)
-        (hel-first-non-blank)
-      (goto-char (hel-line-end))))
+    (let ((selection (hel-selection)))
+      (if (< dir 0)
+          (hel-first-non-blank)
+        (goto-char (hel-line-end (hel-selection-head selection))))
+      (if extend?
+          (let* ((anchor (hel-selection-anchor selection 1))
+                 (anchor-char (if (eq (hel-selection-direction selection) -1)
+                                  (1- anchor)
+                                anchor)))
+            (setq hel--insert-head-inclusive? (< anchor-char (point)))
+            (set-mark (if hel--insert-head-inclusive?
+                          anchor-char
+                        (min (point-max) (1+ anchor-char)))))
+        (deactivate-mark))))
   (hel-insert-state 1))
 
 ;; o
@@ -599,7 +620,8 @@ depending on DIRECTION."
     (-let [(begin . end) (hel-selection-bounds)]
       (goto-char (max begin (1- end))))
     (move-end-of-line nil)
-    (newline-and-indent))
+    (newline-and-indent)
+    (deactivate-mark))
   (hel-insert-state 1))
 
 ;; O
@@ -613,7 +635,8 @@ depending on DIRECTION."
     (move-beginning-of-line nil)
     (newline)
     (forward-line -1)
-    (indent-according-to-mode))
+    (indent-according-to-mode)
+    (deactivate-mark))
   (hel-insert-state 1))
 
 ;; ] SPC
@@ -667,7 +690,8 @@ so does a bare cursor on an empty line."
             ((and (bolp) (eolp))
              (indent-according-to-mode))
             ((not (hel-selection-empty-p selection))
-             (delete-region begin end)))))
+             (delete-region begin end))))
+    (deactivate-mark))
   (hel-insert-state 1))
 
 ;; TODO:

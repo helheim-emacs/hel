@@ -559,3 +559,11 @@ still inserts literal =m= delimiters with =msm= or as a replacement key.
 
 In Insert state Hel doesn’t bind any keys by default, so you get the standard
 Emacs editing experience here.
+
+Leaving Insert keeps the selection's anchor. After =i=, the original text stays
+selected backward; after =a=, the forward selection includes the appended text.
+When the selection ends with a newline, =a= types before it and keeps it in the
+selection. After =c=, =o=, =O=, =I= or =A=, ordinary typing selects the inserted
+text. With =v= enabled, =I= and =A= keep the anchor and extend the selection to
+the line edge. Emacs movement in Insert state keeps the anchor too. A selected
+empty line returns as a bare cursor when leaving Insert without typing.

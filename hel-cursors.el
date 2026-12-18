@@ -161,16 +161,15 @@ The state is point, the mark and the variables of `hel-cursor-variables'.
 Return OVERLAY."
   (let ((point (point))
         (mark (or (mark t) (point))))
-    ;; Point and the mark are empty overlays, which follow the edits as
-    ;; markers do.  Emacs walks every marker of the buffer on each edit,
-    ;; but keeps the overlays in a tree.  Text inserted at point goes
-    ;; before it, and text inserted at the mark goes after it.
-    (if-let* ((position (overlay-get overlay 'point)))
-        (move-overlay position point point)
+    ;; Point and the mark are empty overlays instead of markers, because Emacs
+    ;; stores markers in a list and walks every marker in the buffer on each
+    ;; edit, while overlays are stored in a tree.
+    (if-let* ((point-ov (overlay-get overlay 'point)))
+        (move-overlay point-ov point point)
       (overlay-put overlay 'point (make-overlay point point nil t t)))
-    (if-let* ((position (overlay-get overlay 'mark)))
-        (move-overlay position mark mark)
-      (overlay-put overlay 'mark (make-overlay mark mark nil nil nil))))
+    (if-let* ((mark-ov (overlay-get overlay 'mark)))
+        (move-overlay mark-ov mark mark)
+      (overlay-put overlay 'mark (make-overlay mark mark))))
   (dolist (var hel-cursor-variables)
     (if (boundp var)
         (overlay-put overlay var (symbol-value var))))
@@ -276,13 +275,13 @@ the main cursor again, or the first secondary cursor does when BODY deleted it."
 
 ;;; Access secondary cursors
 
-(defun hel-all-secondary-cursors (&optional sort)
+(defun hel-all-secondary-cursors (&optional sort?)
   "Return all secondary cursors of the current buffer.
-With SORT, return them in buffer order."
+With SORT?, return them in buffer order."
   ;; The table is nil in buffers without `hel-local-mode', for example the
   ;; minibuffer, but global advices such as `current-kill@hel' run there too.
   (when hel--cursors-table
-    (if sort
+    (if sort?
         (sort (hash-table-values hel--cursors-table)
               (lambda (c1 c2)
                 (< (hel--secondary-cursor-point c1)

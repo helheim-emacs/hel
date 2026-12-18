@@ -297,12 +297,11 @@ inside a pair it goes to the closing bracket."
     (hel-test-expect "vmm" "|(count)^")))
 
 (ert-deftest hel-behaviour-cursor-char-after-insert ()
-  "The typed text becomes the selection, forward, so the cursor character
-is the last character typed.  One typed character is a bare cursor on it."
+  "Insert keeps the selected text; append extends it through the typed text."
   (hel-test-with 'text-mode "fo|o"
-    (hel-test-expect-chars "ix<escape>" "fo|xo" '(("x" nil))))
+    (hel-test-expect-chars "ix<escape>" "fox|o" '(("o" nil))))
   (hel-test-with 'text-mode "fo|o bar"
-    (hel-test-expect-chars "ax<escape>" "foo|x bar" '(("x" nil))))
+    (hel-test-expect-chars "ax<escape>" "fo^ox| bar" '(("ox" 1))))
   (hel-test-with 'text-mode "|foo\nbar"
     (hel-test-expect-chars "Ax<escape>" "foo|x\nbar" '(("x" nil))))
   (hel-test-with 'text-mode "fo|o\nbar"
@@ -310,20 +309,20 @@ is the last character typed.  One typed character is a bare cursor on it."
   (hel-test-with 'text-mode "foo|"
     (hel-test-expect-chars "ax<escape>" "foo|x" '(("x" nil))))
   (hel-test-with 'text-mode "foo|\nbar"
-    (hel-test-expect-chars "ax<escape>" "foo|x\nbar" '(("x" nil))))
+    (hel-test-expect-chars "ax<escape>" "foo^x\n|bar" '(("x\n" 1))))
   (hel-test-with 'text-mode "fo|o\nbar"
-    (hel-test-expect "vlax<escape>" "foo|x\nbar"))
+    (hel-test-expect "vlax<escape>" "fo^ox\n|bar"))
   (hel-test-with 'text-mode "fo|o"
-    (hel-test-expect-chars "ixyz<escape>" "fo^xyz|o" '(("xyz" 1))))
+    (hel-test-expect-chars "ixyz<escape>" "foxyz|o" '(("o" nil))))
   (hel-test-with 'text-mode "foo\n|bar"
     (hel-test-expect-chars "i<escape>" "foo\n|bar" '(("b" nil)))))
 
 (ert-deftest hel-behaviour-cursor-char-after-insert-continues ()
-  "A repeated `i' types before the text typed last, and `a' after it."
+  "Repeated insertion precedes the selection; repeated append extends it."
   (hel-test-with 'text-mode "|abc"
-    (hel-test-expect "ix<escape>iy<escape>" "|yxabc"))
+    (hel-test-expect "ix<escape>iy<escape>" "xy|abc"))
   (hel-test-with 'text-mode "|abc"
-    (hel-test-expect "ax<escape>ay<escape>" "ax|ybc")))
+    (hel-test-expect "ax<escape>ay<escape>" "^axy|bc")))
 
 (ert-deftest hel-behaviour-cursor-char-after-empty-insert ()
   "Leaving Insert state with nothing typed restores the cursor character."
@@ -342,9 +341,10 @@ is the last character typed.  One typed character is a bare cursor on it."
 
 (ert-deftest hel-behaviour-cursor-char-after-insert-for-each-cursor ()
   (hel-test-with 'text-mode "fo|o\nbar"
-    (hel-test-expect-chars "Cix<escape>" "fo¦xo\nba|xr" '(("x" nil) ("x" nil))))
+    (hel-test-expect-chars "Cix<escape>" "fox¦o\nbax|r" '(("o" nil) ("r" nil))))
   (hel-test-with 'text-mode "fo|o\nbar"
-    (hel-test-expect-chars "Cax<escape>" "foo¦x\nbar|x" '(("x" nil) ("x" nil)))))
+    (hel-test-expect-chars "Cax<escape>" "fo¬ox¦\nba^rx|"
+                           '(("ox" 1) ("rx" 1)))))
 
 ;; The structural commands and the text objects start from the selection, so
 ;; at a bare point they start from the cursor character.  In each row the
@@ -949,14 +949,14 @@ cursor character, so extending goes on."
 (hel-test-table edit-change
   ("^foo| bar" "c" "| bar" :state insert :kill "foo")
   ("|foo^ bar" "c" "| bar" :state insert :kill "foo")
-  ;; The typed text becomes the selection on leaving Insert state.
+  ;; Change selects the typed text.
   ("^foo| bar" "cbaz<escape>" "^baz| bar")
   ;; One character, such as a bare cursor, is deleted and stays out of the
   ;; kill ring.
   ("foo| bar" "c" "foo|bar" :state insert :yank "kept" :kill "kept")
   ("|foo" "c" "|oo" :state insert :yank "kept" :kill "kept")
   ("^f|oo" "c" "|oo" :state insert :yank "kept" :kill "kept")
-  ;; One typed character is a bare cursor on it.
+  ;; A single typed character becomes the cursor character.
   ("fo|o" "cx<escape>" "fo|x")
   ("f^o|o" "cx<escape>" "f|xo")
   ("f|o^o" "cx<escape>" "f|xo")
@@ -1287,7 +1287,7 @@ which runs last, pastes into its line."
   ("foo| bar" "i" "foo| bar" :state insert)
   ("foo| bar" "a" "foo |bar" :state insert)
   ("foo| bar" "ix" "foox| bar" :state insert)
-  ("foo| bar" "ax<escape>" "foo |xbar")
+  ("foo| bar" "ax<escape>" "foo^ x|bar")
   ("foo| bar" "hi" "fo|o bar" :state insert)
   ("foo| bar" "ha" "foo| bar" :state insert)
   ("fo|o bar" "C-SPC i" "fo|o bar" :state insert)
@@ -1295,16 +1295,15 @@ which runs last, pastes into its line."
   ;; `i' goes to the start of the selection, `a' to its end.
   ("^foo| bar" "i" "|foo bar" :state insert)
   ("|foo^ bar" "a" "foo| bar" :state insert)
-  ;; The typed text becomes the selection, forward, in place of the old
-  ;; one.  One typed character is a bare cursor on it.
-  ("^foo| bar" "ix<escape>" "|xfoo bar")
-  ("^foo| bar" "ixy<escape>" "^xy|foo bar")
-  ("^foo| bar" "ax<escape>" "foo|x bar")
-  ("|foo^ bar" "ax<escape>" "foo|x bar")
-  ("f|oo bar" "ix<escape>" "f|xoo bar")
-  ("f^o|o bar" "ix<escape>" "f|xoo bar")
-  ("f|oo bar" "ax<escape>" "fo|xo bar")
-  ("f|o^o bar" "ax<escape>" "fo|xo bar")
+  ;; `i' preserves the text with a backward selection. `a' extends it forward.
+  ("^foo| bar" "ix<escape>" "x|foo^ bar")
+  ("^foo| bar" "ixy<escape>" "xy|foo^ bar")
+  ("^foo| bar" "ax<escape>" "^foox| bar")
+  ("|foo^ bar" "ax<escape>" "^foox| bar")
+  ("f|oo bar" "ix<escape>" "fx|oo bar")
+  ("f^o|o bar" "ix<escape>" "fx|oo bar")
+  ("f|oo bar" "ax<escape>" "f^ox|o bar")
+  ("f|o^o bar" "ax<escape>" "f^ox|o bar")
   ;; `I' and `A' go to the ends of the line.
   ("  fo|o bar\nbaz" "I" "  |foo bar\nbaz" :state insert)
   ("  fo|o bar\nbaz" "A" "  foo bar|\nbaz" :state insert)
@@ -1312,16 +1311,15 @@ which runs last, pastes into its line."
   ("  ^foo| bar\nbaz" "A" "  foo bar|\nbaz" :state insert)
   ("fo|o" "Ix<escape>" "xfoo" :text-only t)
   ("fo|o" "Ax<escape>" "foo|x")
-  ;; With nothing typed, the selection stays as it was.
-  ("^foo| bar" "i<escape>" "^foo| bar")
-  ("|foo^ bar" "a<escape>" "|foo^ bar")
+  ;; Entry sets the direction even when nothing is typed.
+  ("^foo| bar" "i<escape>" "|foo^ bar")
+  ("|foo^ bar" "a<escape>" "^foo| bar")
   ("fo|o" "a<escape>" "fo|o")
-  ("fo|o" "A<escape>" "fo|o")
-  ;; The selection is the way that point went from the start of the
-  ;; typing, in either direction.
-  ("fo|o" "ix<left><left><escape>" "f|oxo")
-  ("fo|o" "ix<left><left><left><escape>" "|fo^xo")
-  ("f|oo" "ix<right><right><escape>" "f^xoo|")
+  ("fo|o" "A<escape>" "foo|")
+  ;; Emacs movement in Insert state keeps the selection anchor.
+  ("fo|o" "ix<left><left><escape>" "f|oxo^")
+  ("fo|o" "ix<left><left><left><escape>" "|foxo^")
+  ("f|oo" "ix<right><right><escape>" "fxo|o")
   ;; Keys insert their own text in Insert state.
   ("|" "ihjkl SPC wbe" "hjkl wbe|" :state insert)
   ("fo|o" "iRET" "fo\n|o" :state insert)
@@ -1333,6 +1331,108 @@ which runs last, pastes into its line."
   ;; A line in a programming mode keeps its indentation.
   (:mode c-mode "{\n  fo|o;\n}\n" "I" "{\n  |foo;\n}\n" :state insert)
   (:mode python-mode "def a():\n    fo|o\n" "I" "def a():\n    |foo\n" :state insert))
+
+(hel-test-table insert-exit
+  ;; The direction is set by the entry command, not by typing.
+  ("|foo^ bar" "i<escape>" "|foo^ bar")
+  ("^foo| bar" "a<escape>" "^foo| bar")
+  ;; Typing at the anchor selects the inserted text, including at EOF.
+  ("|" "ixy<escape>" "^xy|")
+  ("|" "axy<escape>" "^xy|")
+  ("|foo" "cxy<escape>" "^xy|oo")
+  ("^foo| bar" "cxy<escape>" "^xy| bar")
+  ("  ^foo| bar" "Ixy<escape>" "  ^xy|foo bar")
+  ("^foo| bar" "Axy<escape>" "foo bar^xy|")
+  ("|foo\nbar" "oxy<escape>" "foo\n^xy|\nbar")
+  ("|foo\nbar" "Oxy<escape>" "^xy|\nfoo\nbar")
+  ;; `a' keeps the selected newline and inserts before it.
+  ("^foo\n|bar" "a<escape>" "^foo\n|bar")
+  ("^foo\n|bar" "axy<escape>" "^fooxy\n|bar")
+  ("foo|\nbar" "axy<escape>" "foo^xy\n|bar")
+  ;; Deleting the selected char leaves the mark before the replacement text.
+  ("f|oo" "i<deletechar>xy<escape>" "f^xy|o")
+  ;; At the anchor, insertion leaves the mark before the inserted text.
+  ("|foo^ bar" "i<right><right><right>xy<escape>" "foo^xy| bar"))
+
+(hel-test-table insert-exit-on-empty-line
+  ("Some text|" "iRET RET<escape>" "Some text\n\n|")
+  ("Some text|" "iRET<escape>" "Some text\n|")
+  ("|" "iRET RET<escape>" "\n\n|")
+  ("Some text\n\n|" "i<escape>" "Some text\n\n|")
+  ("Some text|" "iRET RET x<escape>" "Some text^\n\nx|")
+  ("Some text|\nend" "iRET RET<escape>" "Some text\n\n|\nend")
+  ("Some text|\nend" "aRET RET<escape>" "Some text\n\n|\nend")
+  ("Some text|\n\nend" "aRET RET<escape>" "Some text\n\n|\n\nend")
+  (:mode org-mode "Some text|\n\n\n" "aRET RET<escape>"
+         "Some text\n\n|\n\n\n"))
+
+(ert-deftest hel-behaviour-insert-exit-secondary-final-empty-line ()
+  "A secondary cursor at the final empty line stays there on Insert exit."
+  (hel-test-with 'text-mode "|foo\nbar"
+    (hel-test-add-secondary-cursor (point-max))
+    (hel-test-press! "iRET RET<escape>")
+    (hel-with-each-cursor
+      (when (eobp)
+        (should (bolp))
+        (should (hel-selection-empty-p (hel-selection)))))
+    (should (equal (hel-test-selections) '("f" "")))))
+
+(hel-test-table insert-exit-extend
+  ;; `v I' and `v A' move the head while keeping the anchor char.
+  ("fo|o bar\n" "vIxy<escape>" "xy|foo^ bar\n")
+  ("f|oo bar\n" "vAxy<escape>" "f^oo barxy\n|")
+  ;; Reaching the same anchor char still preserves it through typing.
+  ("|foo" "vIxy<escape>" "xy|foo")
+  ;; At EOF there is no char to include after point.
+  ("f|oo bar" "vAxy<escape>" "f^oo barxy|")
+  ;; A backward selection keeps the char at its opposite end.
+  ("f|oo^ bar\n" "vAxy<escape>" "fo^o barxy\n|"))
+
+(ert-deftest hel-behaviour-insert-exit-secondary-selections ()
+  "Each cursor selects from its mark to the end of its inserted text."
+  (hel-test-with 'text-mode "|foo\nbar"
+    (hel-test-expect "Ccxy<escape>" "¬xy¦oo\n^xy|ar"))
+  (hel-test-with 'text-mode "|foo\nbar"
+    (hel-test-expect "CIxy<escape>" "¬xy¦foo\n^xy|bar"))
+  (hel-test-with 'text-mode "|foo\nbar"
+    (hel-test-expect "Cxaxy<escape>" "¬fooxy\n¦^barxy\n|")))
+
+(ert-deftest hel-behaviour-insert-exit-keeps-native-mark-insertion-type ()
+  "Insert state does not change the native mark's insertion type."
+  (dolist (key '("i" "a" "c" "I" "A" "o" "O"))
+    (dolist (insertion-type '(nil t))
+      (hel-test-with 'text-mode "|foo\nbar"
+        (set-marker-insertion-type (mark-marker) insertion-type)
+        (hel-test-press! (concat key "xy"))
+        (should (eq (marker-insertion-type (mark-marker)) insertion-type))
+        (hel-test-press! "<escape>")
+        (should (eq (marker-insertion-type (mark-marker)) insertion-type))))))
+
+(ert-deftest hel-behaviour-insert-exit-adjacent-newline-anchors ()
+  "Each mark stays before text inserted at its position."
+  (hel-test-with 'text-mode "|a\n"
+    (hel-test-add-secondary-cursor 3)
+    (hel-test-add-secondary-cursor 2)
+    (hel-test-press! "aX<escape>")
+    (should (equal (hel-test-selections) '("aXX" "XX\n" "X")))))
+
+(ert-deftest hel-behaviour-insert-exit-completion-replacement-selection ()
+  "Completion replacement text remains between the mark and point."
+  (hel-test-with 'text-mode "|foo"
+    (hel-test-press! "cabc")
+    (delete-region (point-min) (point))
+    (insert "replacement")
+    (hel-test-expect "<escape>" "^replacement|oo")))
+
+(ert-deftest hel-behaviour-insert-exit-empty-line-becomes-bare-cursor ()
+  "An empty-line selection returns as a bare cursor after Insert."
+  (dolist (key '("i" "a"))
+    (hel-test-with 'text-mode "|\nfoo"
+      (hel-test-press! (concat "x" key "<escape>"))
+      (should (hel-bare-cursor-p (hel-selection))))
+    (hel-test-with 'text-mode "|\nfoo"
+      (hel-test-press! (concat key "<escape>"))
+      (should (hel-bare-cursor-p (hel-selection))))))
 
 ;;; Text objects: words
 
@@ -2009,11 +2109,11 @@ a bare cursor disappears."
   ("fo|o\nbar" "ChrX" "f¦Xo\nb|Xr")
   ("^fo|o\nbar" "CD" "¦o\n|r")
   ("^fo|o\nbar" "Cc" "¦o\n|r" :state insert)
-  ("|foo\nbar" "Cix<escape>" "¦xfoo\n|xbar")
-  ("|foo\nbar" "Cax<escape>" "f¦xoo\nb|xar")
-  ("^fo|o\nbar" "Cax<escape>" "fo¦xo\nba|xr")
-  ("^fo|o\nbar" "Cix<escape>" "¦xfoo\n|xbar")
-  ("^fo|o\nbar" "Cixy<escape>" "¬xy¦foo\n^xy|bar")
+  ("|foo\nbar" "Cix<escape>" "x¦foo\nx|bar")
+  ("|foo\nbar" "Cax<escape>" "¬fx¦oo\n^bx|ar")
+  ("^fo|o\nbar" "Cax<escape>" "¬fox¦o\n^bax|r")
+  ("^fo|o\nbar" "Cix<escape>" "x¦fo¬o\nx|ba^r")
+  ("^fo|o\nbar" "Cixy<escape>" "xy¦fo¬o\nxy|ba^r")
   ("f|oo\nbar" "Cox<escape>" "foo\n¦x\nbar\n|x")
   ("f|oo\nbar" "COx<escape>" "¦x\nfoo\n|x\nbar")
   ("f|oo\nbar" "CAx<escape>" "foo¦x\nbar|x")
@@ -2199,7 +2299,7 @@ This holds also when the command edits at a secondary cursor only."
 (ert-deftest hel-behaviour-cursors-insert-undo-is-one-step ()
   "One undo reverts a word typed with all cursors."
   (hel-test-with 'text-mode "|foo\nbar"
-    (hel-test-expect "Cix<escape>" "¦xfoo\n|xbar")
+    (hel-test-expect "Cix<escape>" "x¦foo\nx|bar")
     (hel-test-expect "u" "¦foo\n|bar")
     (hel-test-redisplay)
     (should (equal (hel-test-drawn-secondary-cursors)

@@ -121,24 +121,25 @@ moving.
   cursor =;= stops the search, and =<Esc>= in wdired leaves wdired. A search
   match of one character is a bare cursor too, so the first =<Esc>= on it
   stops the search, while a longer match needs two presses.
-- The text typed in Insert state becomes the selection, after every key
-  that starts Insert state. One rule then covers =i=, =a=, =c=, =o=, =O=,
-  =I= and =A=, and the user can act on the typed text at once. The
-  selection is forward, so the cursor character is the last character
-  typed, where Vim leaves the cursor; one typed character is a bare cursor
-  on it. So a repeated =i= types before the text typed last, as in Vim.
-  Helix differs: there the text typed after =i= lands before the
-  selection, and the selection stays. The typed text runs from the place
-  where Insert state started to point: the mark of each cursor keeps that
-  place. When the user moves point in Insert state, the selection is the
-  way that point went from that place, in either direction, as for
-  a motion. When
-  nothing was typed, the selection stays as it was before =i=, =a=, =I= or
-  =A=; after =c=, =o= and =O=, which change the buffer, the cursor stays
-  where the typing would start.
+- =i= keeps the selected text and puts its head at the beginning, so typing
+  precedes a backward selection. =a= puts the head at the end and extends the
+  selection through the appended text, so either operation can be repeated on
+  the same selected text; entry sets this direction even when nothing is typed.
+- =c=, =o=, =O=, =I= and =A= put the anchor at the insertion position unless
+  =I= or =A= extends a selection, so ordinary typing selects the inserted text
+  on exit. When extending the selection is on, =I= and =A= keep its anchor and
+  extend to the insertion position, including the char there, so moving to a
+  line edge can retain the selected text.
+- Each cursor keeps its mark through Insert state. On exit the selection runs
+  between the mark and the insertion position, so native Emacs movement keeps
+  the anchor. On an empty line, exit leaves a bare cursor there, so the cursor
+  stays on that line rather than covering the preceding newline. Insert does
+  not preserve the distinction between a selected empty line and a bare cursor
+  on its newline.
 - =a= never leaves the line where the selection ends: when the selection
-  ends with a newline, the typing starts before it. =o= and =O= open a new
-  line.
+  ends with a newline, the typing starts before it and the selection includes
+  the char after point on exit. This keeps appended text on the last selected
+  line, unlike Helix. =o= and =O= open a new line.
 - =M-;= does nothing on a bare cursor, as Helix swaps nothing on a cursor
   whose anchor and head are one position. =_= does nothing on a bare
   cursor, so =ms= on a blank wraps that blank. =_= trims only inside the

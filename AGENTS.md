@@ -189,6 +189,9 @@ command.
 - `-p` for a predicate function, including a local one in `cl-flet`, and `?`
   for a local variable that holds a flag: `forward?`, `extend?`
 
+**Comparisons:** prefer `<` to `>`. Swap the operands rather than using `>`:
+write `(< anchor-char (point))`, not `(> (point) anchor-char)`.
+
 **Macros to use:**
 - `hel-define-command`: defines a command with `:multiple-cursors` and
   `:merge-selections` metadata

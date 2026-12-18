@@ -380,26 +380,30 @@ bracket before point and an opening one after it."
   (hel-append))
 
 ;; I
-(hel-define-command hel-comint-insert-line ()
-  "Go to beginning of writable input and switch to Insert state."
+(hel-define-command hel-comint-insert-line (&optional extend)
+  "Go to beginning of writable input and switch to Insert state.
+When EXTEND is non-nil, keep the selection's anchor, so moving to the
+beginning of input extends the selection."
   :multiple-cursors nil
   :repeat edit
-  (interactive)
+  (interactive (list hel-extend-selection))
   (unless (comint-after-pmark-p)
     (hel-disable-multiple-cursors-mode)
     (hel-comint--goto-process-mark))
-  (hel-insert-line))
+  (hel-insert-line extend))
 
 ;; A
-(hel-define-command hel-comint-append-line ()
-  "Go to end of input line and switch to Insert state."
+(hel-define-command hel-comint-append-line (&optional extend)
+  "Go to end of input line and switch to Insert state.
+When EXTEND is non-nil, keep the selection's anchor, so moving to the
+end of input extends the selection."
   :multiple-cursors nil
   :repeat edit
-  (interactive)
+  (interactive (list hel-extend-selection))
   (unless (comint-after-pmark-p)
     (hel-disable-multiple-cursors-mode)
     (hel-comint--goto-process-mark))
-  (hel-append-line))
+  (hel-append-line extend))
 
 ;; c
 (hel-define-command hel-comint-change ()

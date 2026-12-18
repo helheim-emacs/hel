@@ -487,31 +487,27 @@ MODE and STATE should be symbols."
   :main-cursor 'hel-insert-state-main-cursor
   :secondary-cursor 'hel-insert-state-secondary-cursor
   :input-method t
-  ;; The text typed in Insert state becomes the selection. The mark of each
-  ;; cursor keeps the place where the typing started.
+  ;; Point is the insertion position; the inactive mark keeps the anchor.
   (if hel-insert-state
       (progn
-        (setq hel-undo--previous-command-kind 'other
-              hel--insert-tick (buffer-chars-modified-tick))
+        (setq hel-undo--previous-command-kind 'other)
         (hel-with-each-cursor
-          (deactivate-mark)
-          (set-marker (mark-marker) (point)))
+          (unless (region-active-p)
+            (set-marker (mark-marker) (point)))
+          (deactivate-mark))
         (hel--repeat-start-insert-session-recording))
     ;; else
     (hel-push-point)
-    (if (and (eql hel--insert-tick (buffer-chars-modified-tick))
-             hel--selections-before-insert)
-        ;; Nothing was typed, and the command did not change the buffer:
-        ;; the selections stay as they were.
-        (hel-set-selections hel--selections-before-insert)
-      ;; The selection is the way that point went from the start of the
-      ;; typing, as for a motion.
-      (hel-with-each-cursor
-        (let ((start (mark t)))
-          (hel-select (hel-range start (point))
-                      (if (< start (point)) 1 -1)))))
-    (setq hel--selections-before-insert nil
-          hel--insert-tick nil)
+    (hel-with-each-cursor
+      (if (and (bolp) (eolp))
+          (hel-set-cursor (point))
+        (let* ((anchor (mark t))
+               (head (if (and hel--insert-head-inclusive? (not (eobp)))
+                         (1+ (point))
+                       (point)))
+               (range (hel-range anchor head)))
+          (hel-select range (if (< anchor head) 1 -1))))
+      (setq hel--insert-head-inclusive? nil))
     (hel--repeat-finish-insert-session-recording)))
 
 (hel-define-state emacs

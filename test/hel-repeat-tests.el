@@ -622,15 +622,17 @@
       (should (equal (hel-selections) before))
       (should (equal (buffer-string) "\nabc def")))))
 
-(ert-deftest hel-repeat-insert-result-is-selected ()
+(ert-deftest hel-repeat-change-selects-result ()
   (hel-repeat-test-with "|one two"
     (hel-test-press! "miwcreplacement<escape>")
-    (should (equal (hel-test-selection) "replacement"))
+    (should (equal (hel-test-selections) '("replacement")))
+    (should (eq (char-before) ?t))
     (hel-test-goto "two")
     (hel-test-press! "miw.")
-    (should (equal (hel-test-selection) "replacement"))))
+    (should (equal (hel-test-selections) '("replacement")))
+    (should (eq (char-before) ?t))))
 
-(ert-deftest hel-repeat-insert-selects-and-undoes-all-cursors ()
+(ert-deftest hel-repeat-change-places-and-undoes-all-cursors ()
   (hel-repeat-test-with "|one two three four"
     (hel-test-add-secondary-cursor 5)
     (hel-test-press! "miwcreplacement<escape>,")

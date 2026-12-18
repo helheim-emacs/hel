@@ -464,16 +464,9 @@ The newest step holds the latest selection; the oldest holds the selection
 before the chain began. `hel-shrink-selection' returns to the previous step.
 Each `hel--selection-history-step' may hold state for repeating its command.")
 
-(hel-defvar-permanent-local hel--selections-before-insert nil
-  "The selections of all cursors before the command that started Insert state.
-Leaving Insert state puts them back when nothing was typed.  Only the
-commands that start Insert state without changing the buffer set it, as
-`i' and `a' do; it has the form that `hel-selections' returns.")
-
-(hel-defvar-permanent-local hel--insert-tick nil
-  "The value of `buffer-chars-modified-tick' when Insert state started.
-Leaving Insert state compares it with the tick to tell whether anything
-was typed.")
+(hel-defvar-permanent-local hel--insert-head-inclusive? nil
+  "Non-nil to include the char after point when leaving Insert state.
+This keeps the head char selected while typing before it.")
 
 (hel-defvar-permanent-local hel-scroll-count 0
   "Hold last used prefix for `hel-scroll-up' and `hel-scroll-down' commands.
@@ -516,6 +509,7 @@ Default value is 0 - scroll half the screen.")
     temporary-goal-column
     hel-extend-selection
     hel-selection-history
+    hel--insert-head-inclusive?
     ;; Dabbrev
     dabbrev--abbrev-char-regexp
     dabbrev--check-other-buffers
