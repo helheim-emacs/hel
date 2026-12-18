@@ -18,6 +18,31 @@
          (expand-file-name "hel-test-helpers"
                            (file-name-directory (or load-file-name buffer-file-name))))
 
+;;; Find character
+
+(ert-deftest hel-find-char-keeps-selection-while-reading ()
+  (-each '("foo |bar baz" "foo ^bar| baz" "foo |bar^ baz")
+    (lambda (input)
+      (-each '(hel-find-char-forward hel-find-char-backward
+               hel-till-char-forward hel-till-char-backward)
+        (lambda (command)
+          (-each '(nil t)
+            (lambda (extend)
+              (hel-test-with #'fundamental-mode input
+                (let ((selection (hel-selection))
+                      (pos (point))
+                      (read? nil))
+                  (cl-letf (((symbol-function 'read-char)
+                             (lambda (&rest _)
+                               (setq read? t)
+                               (should (= pos (point)))
+                               (should (equal selection (hel-selection)))
+                               ?x)))
+                    (funcall command extend))
+                  (should read?)
+                  (should (= pos (point)))
+                  (should (equal selection (hel-selection))))))))))))
+
 ;;; hel-partition-index
 
 (ert-deftest hel-partition-index-empty ()

@@ -900,10 +900,11 @@ found, the selection stays as it is.  EXTEND is as in `hel-move-to-pos'."
           (after-head (min (1+ head) (point-max)))
           ((from . start) (cond (extend (cons (point) (point)))
                                 ((< 0 dir) (cons head after-head))
-                                (t (cons after-head head)))))
+                                (t (cons after-head head))))
+          (char (read-char prompt t)))
     (-when-let (to (save-excursion
                      (goto-char start)
-                     (and (hel-find-char (read-char prompt t) dir exclusive?)
+                     (and (hel-find-char char dir exclusive?)
                           (point))))
       (hel-move-to-pos from to extend))))
 
