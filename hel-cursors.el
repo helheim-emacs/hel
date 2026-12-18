@@ -630,47 +630,53 @@ LOOK is a value of `hel--cursor-look'.
 SELECTION has the form ((BEGIN . END) DIRECTION), as `hel-selection' returns."
   (-let* (((&plist :shape :face) look)
           (head (hel-selection-head selection))
-          (hidden? (and (eq shape 'box) (hel--char-hidden-p head)))
-          ((begin . end)
-           (if (eq shape 'box)
-               ;; A newline and the end of the buffer give an empty range,
-               ;; and `after-string' then draws the box as a space.
-               (let ((char (if hidden? (hel--next-shown-char head) head)))
-                 (if (eq (char-after char) ?\n)
-                     (cons char char)
-                   (hel-char-range char)))
-             (let ((point (-let [((begin . end) dir) selection]
-                            (if (eql dir 1) end begin))))
-               (cons point point))))
-          (box-on-char? (and (eq shape 'box) (/= begin end)))
-          (box-as-space? (and (eq shape 'box) (= begin end)))
+          (hidden? (and (eq shape 'box)
+                        (hel--char-hidden-p head)))
+          (pos (if (eq shape 'box)
+                   (if hidden? (hel--next-shown-char head) head)
+                 (-let [((begin . end) dir) selection]
+                   (if (and dir (< 0 dir)) end begin))))
+          (char (char-after pos))
+          ((begin . end) (if (and (eq shape 'box)
+                                  (not (eq char ?\n)))
+                             (hel-char-range pos)
+                           (cons pos pos)))
           (box-face (if hidden?
-                        `(:box (:line-width (-1 . -1)
-                                :color ,(face-background face nil t)))
-                      face)))
+                        `( :box ( :line-width (-1 . -1)
+                                  :color ,(face-background face nil t)))
+                      face))
+          overlay-face display before-string after-string)
     (hel--move-overlay overlay begin end)
-    (hel--overlay-put overlay 'face (if box-on-char? box-face))
-    (hel--overlay-put overlay 'display
-                      ;; With `show-trailing-whitespace' on, Emacs paints
-                      ;; trailing whitespace only with the face `trailing-whitespace',
-                      ;; and the box disappears. Emacs does not use that face
-                      ;; for a display string, so a box over a trailing space or
-                      ;; tab shows the same character as a display string with
-                      ;; FACE. A tab keeps its width.
-                      (when (and box-on-char?
-                                 show-trailing-whitespace
-                                 (save-excursion
-                                   (goto-char begin)
-                                   (looking-at-p "[ \t]+$")))
-                        (propertize (string (char-after begin)) 'face box-face)))
-    (hel--overlay-put overlay 'before-string
-                      (when (eq shape 'bar)
-                        (unless hel--default-font-height
-                          (setq hel--default-font-height (window-default-font-height)))
-                        (propertize hel-bar-secondary-cursor
-                                    'face `(,face (:height ,hel--default-font-height)))))
-    (hel--overlay-put overlay 'after-string
-                      (if box-as-space? (propertize " " 'face box-face 'cursor t)))
+    (cond ((null shape))
+          ((eq shape 'bar)
+           (unless hel--default-font-height
+             (setq hel--default-font-height (window-default-font-height)))
+           (setq before-string
+                 (propertize hel-bar-secondary-cursor
+                             'face `(,face (:height ,hel--default-font-height)))))
+          ;; A newline or the end of the buffer needs an added cell.
+          ((or (eq char ?\n) (null char))
+           (setq after-string
+                 (propertize (if (and (not hidden?) (eq char ?\n))
+                                 hel-cursor-newline-string
+                               " ")
+                             'face box-face
+                             'cursor t)))
+          ;; A display string keeps `trailing-whitespace' from hiding
+          ;; the box face. A tab keeps its width.
+          ((and show-trailing-whitespace
+                (save-excursion
+                  (goto-char pos)
+                  (looking-at-p "[ \t]+$")))
+           (setq overlay-face box-face
+                 display (propertize (string char) 'face box-face)))
+          ;; An ordinary character needs only the face.
+          (t
+           (setq overlay-face box-face)))
+    (hel--overlay-put overlay 'face overlay-face)
+    (hel--overlay-put overlay 'display display)
+    (hel--overlay-put overlay 'before-string before-string)
+    (hel--overlay-put overlay 'after-string after-string)
     overlay))
 
 (defun hel--char-hidden-p (pos)

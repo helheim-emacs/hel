@@ -72,6 +72,11 @@ terminal cursor takes the place of the bar."
                  (const :tag "Hybrid: a bar at point" hybrid))
   :group 'hel)
 
+(defcustom hel-cursor-newline-string "↵"
+  "String with character shown in a box cursor when on a newline character."
+  :type 'string
+  :group 'hel)
+
 (defcustom hel-bar-secondary-cursor ?\u2000
   "Character that shows a secondary cursor as a bar.
 Secondary cursors are bars in Insert state on a graphic display.
