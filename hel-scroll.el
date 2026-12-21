@@ -47,19 +47,21 @@ When point has to move, the selection goes with it if EXTEND is
 non-nil.  With secondary cursors, the scroll stops before point has to
 move, because the secondary cursors cannot move with it."
   (unless hel--in-animate-scroll
-    (let* ((y-at-point (or (cdr (posn-x-y (posn-at-point)))
-                           0)) ; because sometimes `posn-at-point' returns nil
+    (let* ((y-at-point (-> (pos-visible-in-window-p (point) nil t)
+                           (-second-item))) ; y coordinate
            (line-height (default-line-height))
-           ;; The number of pixels the view can scroll before point will moved
-           ;; to stay on screen.
-           (window-space (if (< 0 delta)
-                             y-at-point
-                           (- (window-body-height nil t) y-at-point line-height))))
+           ;; The distance the view can scroll before point must move to
+           ;; stay on screen.  Without a coordinate, no distance is known
+           ;; to be safe.
+           (window-space (cond ((null y-at-point) 0)
+                               ((< 0 delta) y-at-point)
+                               (t (- (window-body-height nil t)
+                                     y-at-point line-height)))))
       (when (< window-space (abs delta))
         (if hel-multiple-cursors-mode
             ;; Do not scroll more than available space.
             (setq delta (* (hel-sign delta)
-                           (1- window-space)))
+                           (max 0 (1- window-space))))
           (unless extend (deactivate-mark))))
       (if hel-multiple-cursors-mode
           ;; Whatever happens, cursor must not move, so
@@ -88,8 +90,11 @@ a fully consistent state, so ending mid-way is safe."
          (hel--in-animate-scroll t)
          (duration (or duration hel-scroll-page-duration))
          (init-point (point))
-         (start-col (or (car (posn-x-y (posn-at-point)))
-                        0)) ; because sometimes `posn-at-point' returns nil
+         ;; `posn-at-point' includes the line-number gutter, but
+         ;; `vertical-motion' measures columns from the text's left edge.
+         (start-col (-some-> (car (posn-x-y (posn-at-point)))
+                      (- (line-number-display-width t))
+                      (/ (float (frame-char-width)))))
          (now (float-time))
          (traveled 0)   ; Signed number of pixels scrolled so far.
          (target delta) ; Signed number of pixels to scroll in total.
@@ -193,7 +198,7 @@ a fully consistent state, so ending mid-way is safe."
       (when (and hel-scroll-preserve-column
                  start-col
                  (/= (point) init-point))
-        (vertical-motion (cons (/ start-col (frame-char-width)) 0))))))
+        (vertical-motion (cons start-col 0))))))
 
 (defun hel--scroll-ease (x)
   "Map linear progress X in [0.0, 1.0] to eased progress in [0.0, 1.0].
@@ -354,8 +359,9 @@ backward instead."
   :multiple-cursors nil
   (interactive)
   (let* ((posn-y-target (ceiling (/ (window-body-height nil t) 5)))
-         (y-at-point (or (cdr (posn-x-y (posn-at-point)))
-                         0)) ;; because sometimes `posn-at-point' returns nil
+         (y-at-point (-> (pos-visible-in-window-p (point) nil t)
+                         (-second-item) ; y coordinate
+                         (or 0))) ; `pos-visible-in-window-p' can return nil
          (delta (- y-at-point
                    posn-y-target)))
     (hel--animate-scroll delta hel-scroll-half-page-duration)))
@@ -368,8 +374,9 @@ backward instead."
   (interactive)
   :multiple-cursors nil
   (let* ((posn-y-target (ceiling (/ (window-body-height nil t) 2)))
-         (y-at-point (or (cdr (posn-x-y (posn-at-point)))
-                         0)) ;; because sometimes `posn-at-point' returns nil
+         (y-at-point (-> (pos-visible-in-window-p (point) nil t)
+                         (-second-item) ; y coordinate
+                         (or 0))) ; `pos-visible-in-window-p' can return nil
          (delta (- y-at-point
                    posn-y-target)))
     (hel--animate-scroll delta hel-scroll-half-page-duration)))
@@ -382,8 +389,11 @@ backward instead."
   :multiple-cursors nil
   (interactive)
   (hel-save-selection
-    (hel--animate-scroll (-> (cdr (posn-x-y (posn-at-point)))
-                             (or 0) ; because sometimes `posn-at-point' returns nil
+    ;; `pos-visible-in-window-p' returns nil when point is vertically
+    ;; out of view.
+    (hel--animate-scroll (-> (pos-visible-in-window-p (point) nil t)
+                             (-second-item) ; y coordinate
+                             (or 0) ; `pos-visible-in-window-p' can return nil
                              (1-)) ; minus 1 pixel so that the cursor doesn't move
                          hel-scroll-half-page-duration)
     (recenter 0)))
@@ -397,8 +407,9 @@ backward instead."
   (interactive)
   (let* ((win-height (window-body-height nil t))
          (line-height (default-line-height))
-         (y-at-point (or (cdr (posn-x-y (posn-at-point)))
-                         0))
+         (y-at-point (-> (pos-visible-in-window-p (point) nil t)
+                         (-second-item) ; y coordinate
+                         (or 0))) ; `pos-visible-in-window-p' can return nil
          (delta (- win-height y-at-point line-height 1)))
     (hel-save-selection
       (hel--animate-scroll (- delta) hel-scroll-half-page-duration))))
