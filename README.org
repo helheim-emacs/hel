@@ -74,21 +74,10 @@ Hel is on [[https://melpa.org/#/hel][MELPA]].
 
 *** Requirements
 
-Hel needs Emacs 29.1 or later. A few features need a newer Emacs, and on an
-older one they are missing or work in a simpler way:
+Hel needs Emacs 29.1 or later. A few features need the latest Emacs 31:
 
-- Emacs 31 ::
-  - The function, class, argument, entry and comment text objects and their
-    jumps (=mif=, =mat=, =]a=, and so on) use the tree-sitter queries only
-    on Emacs 31. On an older Emacs, the function and comment objects work
-    through the syntax table, and the class, argument and entry objects
-    show a message.
-  - =i= in the =*xref*= and =*grep*= buffers switches them to an editable
-    mode, and =ZZ= saves the changes.
-
-- Emacs 30.1 ::
-  - =gq= in a programming mode runs ~prog-fill-reindent-defun~.
-  - =C-w p= pins the buffer to its window (~toggle-window-dedicated~).
+- tree-sitter based text-objects;
+- editable =*xref*= and =*grep*= buffers.
 
 *** Emacs built-in package manager
 
@@ -146,32 +135,12 @@ a slightly different way (improved from the author's point of view), and some
 features like keyboard macros, registers, and jumplists already have their
 alternatives in Emacs.
 
-- Every cursor is a selection, as in Helix: a cursor without a selection
-  selects one character, the one under the box. Emacs keeps the cursor
-  ("point" in Emacs terms) *between* two characters, so this character is
-  the one after point. A few commands treat
-  a selection of one character in their own way, because there you work
-  with a character rather than with text:
-
-  - =d= / =D= remove the selection from the buffer, and the cursor stays in
-    place. =d= copies the deleted text to the clipboard, =D= does not (Vim
-    taught me that you don't always want to copy deleted text to the
-    clipboard). On a single character neither of them touches the
-    clipboard, since it makes no sense to copy one character into it.
-    Then =d= works like =Delete=, and =D= works like =Backspace=: the
-    cursor moves onto the character before.
-
-  - =c= on a single character does not copy it to the clipboard either.
-
-  - =*= takes no search pattern from a single character. To search for one
-    character, copy it with =y= and search with =/=.
-
 - =x= and =X= commands expand or contract line-wise selections down when the
   cursor is at the end of the selection, or up when the cursor is at the
   beginning of the selection.
 
 - Inner objects are additionally available directly under =m= prefix to reduce
-  keystrokes: =mw= is the same as =miw= — select word.
+  keystrokes: =mw= is the same as =miw= (select word).
 
 - Mark commands accept numeric arguments: =m2ip= or =2mip= — select 2 paragraphs.
 
@@ -184,13 +153,7 @@ alternatives in Emacs.
   motions also create selections. In Helix they only move the cursor without
   creating a selection.
 
-- When you leave Insert state, the text that you typed becomes the selection,
-  and the cursor stands on its last character, where Vim leaves it after
-  =Esc=. One rule holds for every key that starts Insert state: =i=, =a=,
-  =c=, =o=, =O=, =I= and =A=. So you can act on the typed text at once: =d=
-  deletes it, =y= copies it. When you typed nothing, the selection stays as it
-  was. In Helix the typed text joins the selection only after =a=: after =i=
-  it lands before the selection, and the selection stays as it was.
+- =msx=, =mdx=, =mrx= — surround functionality for XML/HTML tags.
 
 - Keys that are relevant only when multiple cursors are present will be active
   only in that case (e.g. =K=, =&=, =,= — full list is in ~hel-multiple-cursors-mode-map~
@@ -210,7 +173,7 @@ alternatives in Emacs.
   - =gW= / =gB= — choose and mark WORD forward/backward.
   - =gj= / =gk= — go to line down/up.
 
-  Helix provides only =gw= to place 2-char hints at the beginning of each word.
+  Helix has only =gw= to place 2-char hints at the beginning of each word.
 
 - =f=, =F=, =t=, =T= commands to move to char are enhanced: they show hints for
   targets, and while hints are active, they can be repeated with =n= / =N= keys.
@@ -218,17 +181,15 @@ alternatives in Emacs.
 - When you search backward with =?= command, while hints are active =n= and =N= keys
   are swapped: =n= will repeat search backward and =N= — forward, like in Vim.
 
-- =msx=, =mdx=, =mrx= — surround functionality for XML/HTML tags.
-
 ** Undo
 *** Undo tree
 
-Helix stores undo history in a tree, which you can traverse with =M-u= /
-=M-U=. Emacs' undo history can also be represented as a tree. Hel doesn't
-provide =M-u=, =M-U= commands, but there is an even better option — the
-excellent [[https://elpa.gnu.org/packages/vundo.html][vundo]] package, which gives you a real undo-tree UI.
+Helix stores undo history in a tree, which you can traverse with =M-u= / =M-U=.
+Emacs' undo history can also be represented as a tree. Hel doesn't provide =M-u=,
+=M-U= commands, but there is an even better option — the excellent [[https://elpa.gnu.org/packages/vundo.html][vundo]] package,
+which gives you a real undo-tree UI.
 
-([[https://elpa.gnu.org/packages/undo-tree.html][undo-tree]] is not supported — it implements its own undo system instead of
+([[https://elpa.gnu.org/packages/undo-tree.html][undo-tree]] is not supported, since it implements its own undo system instead of
 using Emacs' native one.)
 
 *** Using custom undo commands
@@ -263,8 +224,8 @@ deactivate the mark before undoing.
 
 - [[https://github.com/helheim-emacs/hel-leader][hel-leader]] — use =Space= as a leader key
 - [[https://github.com/helheim-emacs/hel-collection][hel-collection]] — keybindings for built-in and third-party packages
-- [[https://github.com/helheim-emacs/hel-org][hel-org]] — for [[https://orgmode.org/][Org-mode]]
 - [[https://github.com/helheim-emacs/hel-paredit][hel-paredit]] — structural editing for S-expressions
+- [[https://github.com/helheim-emacs/hel-org][hel-org]] — for [[https://orgmode.org/][Org-mode]]
 - [[https://github.com/helheim-emacs/hel-ghostel][hel-ghostel]] — for [[https://github.com/dakra/ghostel][ghostel]] terminal
 - [[https://github.com/helheim-emacs/hel-vterm][hel-vterm]] — for [[https://github.com/akermu/emacs-libvterm][vterm]] terminal emulator
 
