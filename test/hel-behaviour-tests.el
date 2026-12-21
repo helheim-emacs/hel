@@ -1825,6 +1825,24 @@ which runs last, pastes into its line."
   (hel-test-with 'text-mode "a^foo|b"
     (should (equal (keymap-prompt (key-binding (kbd "m s"))) "Surround"))))
 
+(ert-deftest hel-behaviour-surround-cancel ()
+  (dolist (key '("C-g" "ESC" "<escape>"))
+    (dolist (multiple? '(nil t))
+      (hel-test-with 'text-mode "a^foo|b\nbar\n"
+        (hel-test-press! "ms)")
+        (when multiple?
+          (hel-test-add-secondary-cursor 10))
+        (let ((text (buffer-string))
+              (cursor-count (length (hel-selections)))
+              (edit hel--last-edit))
+          (should (eq (key-binding (kbd (concat "m s " key)))
+                      #'keyboard-quit))
+          (let ((failure (hel-test-press (concat "ms " key))))
+            (should (member failure '(nil "Quit"))))
+          (should (equal (buffer-string) text))
+          (should (= (length (hel-selections)) cursor-count))
+          (should (eq hel--last-edit edit)))))))
+
 (ert-deftest hel-behaviour-surround-rejects-function-key ()
   (hel-test-with 'text-mode "a^foo|b"
     (should (equal (hel-test-press "ms <f5>")
@@ -2799,6 +2817,18 @@ In this test the question is the guard of the test setup, which fails on it."
     (should-not current-input-method)
     (hel-insert-state 1)
     (should (equal current-input-method "latin-postfix"))))
+
+(ert-deftest hel-behaviour-major-mode-change-discards-insert-recording ()
+  "Section Mode lifecycle: teardown releases an interrupted Insert recording."
+  (hel-test-with 'text-mode "|abc"
+    (hel-test-press! "i")
+    (let ((begin (hel--repeat-insert-session-begin hel--repeat-insert-session))
+          (end (hel--repeat-insert-session-end hel--repeat-insert-session)))
+      (emacs-lisp-mode)
+      (should (eq (hel-test-state) 'normal))
+      (should-not hel--repeat-insert-session)
+      (should-not (marker-buffer begin))
+      (should-not (marker-buffer end)))))
 
 (ert-deftest hel-behaviour-major-mode-change-disables-local-only-mode ()
   "Section Mode lifecycle: local-only activation ends at a major-mode change."

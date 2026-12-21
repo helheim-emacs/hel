@@ -77,6 +77,11 @@ parameters:
   and if it evaluates to non-nil — overlapping selections (regions)
   will be merged into single selection.
 
+`:repeat'
+  `edit' remembers the completed edit for `hel-repeat-edit'; `selection'
+  remembers the command for `hel-repeat-selection'.  Other commands do
+  not replace either history.  Insert edits remember their final text.
+
 \(fn COMMAND (ARGS...) [DOC] [[KEY VALUE]...] BODY...)"
   (declare (indent defun)
            (doc-string 3)
@@ -101,7 +106,9 @@ parameters:
                                            `(put ',command 'merge-selections
                                                  ,(if (symbolp value)
                                                       `',value
-                                                    `(lambda () ,value))))))))))
+                                                    `(lambda () ,value))))
+                                          (:repeat
+                                           `(put ',command 'hel-repeat ',value))))))))
     ;; macro expansion
     `(progn
        (defun ,command (,@args)
@@ -119,6 +126,19 @@ parameters:
 ;;     (hel-define-command my-command () ...)
 ;;
 (function-put 'hel-define-command 'autoload-macro 'expand)
+
+;;;; Undo
+
+(defmacro hel-with-single-undo-step (&rest body)
+  "Evaluate BODY as one undo step and return its last value.
+An already open undo step includes BODY and is finalized on exit.
+Finalize the step even when BODY signals an error or quits."
+  (declare (indent 0) (debug t))
+  `(progn
+     (hel--single-undo-step-beginning)
+     (unwind-protect
+         (progn ,@body)
+       (hel--single-undo-step-end))))
 
 ;;; .
 (provide 'hel-macros)

@@ -2095,3 +2095,35 @@ the sentence motion, the Python query, and the comments of the syntax
 table. The harness binds ~hel-treesit-queries-directory~ to the =queries=
 directory of the repository, so a package build without it does not make
 the tests skip.
+
+* Repeat
+
+- =.= repeats the last edit, and =M-.= repeats the last compound selection.
+  The histories are independent and remain available across buffers, so search
+  and navigation can choose another target without losing either operation.
+- Edits are =c a i I A o O r d gu gU J ~ ms md mr=. Compound selections are
+  =mi= / =ma= text objects and their =]= / =[= motions. Ordinary =w b e=,
+  search, undo, and repeat itself do not replace either history.
+- An Insert edit saves its entry operation and the main cursor's final text
+  between the insertion boundaries. Point movement before exit does not
+  shorten this text; completion and snippets contribute their accepted text,
+  rather than a procedure to execute again.
+- Leaving Insert completes the edit regardless of the destination state, so
+  an integration that switches directly to Emacs state preserves the edit for
+  repeat too.
+- An Insert repeat runs the entry operation on the destination selections and
+  inserts the saved text at every resulting insertion point. This preserves
+  the entry operation's placement and linewise behavior with a different
+  number or shape of selections.
+- An atomic repeat supplies the saved command input and finds its targets in
+  the destination buffer. Missing saved input signals a user error rather than
+  opening another prompt, so a repeat cannot silently become another edit.
+- A successful command, including a no-op, replaces only its own history.
+  Errors and quits retain the completed histories. An unfinished Insert edit
+  is discarded when Hel is disabled or the buffer is killed.
+- Repeat invokes the saved command once. Recording preserves a minus sign for
+  backward direction and raw universal arguments, but discards numeric counts.
+  An explicit prefix on repeat overrides the saved prefix for that invocation,
+  so the command interprets its count without an outer repetition loop.
+  Each edit repeat is one undo step across all cursors. A missing history
+  signals a user error.

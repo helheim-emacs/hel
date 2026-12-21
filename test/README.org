@@ -35,23 +35,40 @@ test code that still has a compile warning.
 
 * The suites
 
-Each suite is one file, ~test/hel-SUITE-tests.el~, and =make test-SUITE=
-runs it.
+Each suite is one file, ~test/hel-SUITE-tests.el~, and =make test-SUITE= runs
+it. Make discovers these files automatically; batch, display and interactive
+runs use the same set of suites.
 
 | Suite       | What it checks                                                      | Live Emacs |
 |-------------+---------------------------------------------------------------------+------------|
 | ~behaviour~   | what a user sees after pressing keys                                | no         |
 | ~node~        | expand, shrink, siblings and the Lisp nodes                         | yes        |
-| ~text-object~ | text objects, their producers, the query files, the protocol laws   | yes        |
+| ~text-object~ | text objects, their producers and the protocol laws                 | yes        |
+| ~query~       | query loading, captures, shadowing and each language's patterns     | yes        |
 | ~word-motion~ | =w=, =e=, =b= and their WORD forms                                      | yes        |
 | ~selection~   | setting and reading the selection, and the functions on ranges      | yes        |
+| ~cursor~      | cursor values, merging, drawing and errors at individual cursors    | yes        |
 | ~search~      | the helpers of search: binary search, match ranges, the session     | yes        |
+| ~repeat~      | independent edit and selection histories through the real keys    | no         |
 | ~surround~    | the bounds of quotes and brackets, and the limits that comments set | yes        |
 
-The *node*, *text-object*, *word-motion* and *selection* suites call the
-commands and the functions of Hel directly. The *search* suite tests pure
-functions and the search session, without the minibuffer. The *surround*
-suite tests the delimiter search of ~hel-surround.el~.
+The *behaviour* suite presses keys through the real keymaps and compares the
+text, the selection, the cursors and the state with the expected ones. Its cases
+are tables of rows like ~("foo |bar baz" "w" "foo ^bar |baz")~: the text before,
+the keys, and the text after. Some commands in it reach a minibuffer prompt, so
+this suite runs only through =make=. The *repeat* suite also presses keys and
+opens tag prompts, and runs only through =make=.
+
+The subject suites test the functions and commands of Hel, using real keys where
+command-loop processing matters. The *selection* suite owns the selection value
+and its per-window state; the *cursor* suite owns cursor storage, merging and
+drawing. The *query* suite checks query files and captures; the *text-object*
+suite checks the objects built from producers and the laws those producers obey.
+No suite loads another suite.
+
+The *search* suite tests pure functions and the search session, without the
+minibuffer. The *surround* suite tests the delimiter search of
+~hel-surround.el~.
 
 A tree-sitter test skips itself when the grammar of its language is
 missing, so a machine without grammars runs fewer tests and does not fail.
@@ -84,11 +101,14 @@ written twice.
 | ~hel-test-selection~    | returns the selected text, or nil                                |
 | ~hel-test-selections~   | returns the selected text of every cursor, in buffer order       |
 | ~hel-test-goto~         | drops the selection and moves point to a string                  |
+| ~hel-test-split-window~ | splits the window with its selection saved for the first window |
 | ~hel-test-need~         | skips the test without a tree-sitter grammar                     |
 | ~hel-test-need-queries~ | also skips it when Emacs cannot run the text object queries      |
 
-The helpers that read the internals of Hel are in one section of that
-file, so a change to the internals touches only that section.
+Helpers used by several suites belong in this file. Helpers and fixtures for one
+subject stay in its suite. In particular, the repeat suite binds the saved
+histories around its buffer fixture: history can span several buffers, so the
+shared buffer fixture must not reset it.
 
 * Make targets
 
@@ -269,9 +289,8 @@ and the development snapshot. A
 failure on the snapshot does not fail the run. The runner has no
 tree-sitter grammars, so the tree-sitter tests skip themselves there.
 
-A second step runs =make -k test-display=. It reports its failures
-without failing the run, because of the three known failures in the
-behaviour suite.
+A second step runs =make -k test-display=. It reports its failures without
+failing the run.
 
 * Running a test file by hand
 
@@ -282,8 +301,8 @@ timeout 600 emacs -Q --batch -l test/hel-test-setup.el \
   -l test/hel-surround-tests.el -f ert-run-tests-batch-and-exit < /dev/null
 #+end_src
 
-Every suite except behaviour also runs in a live Emacs that has Hel loaded.
-The harness puts the windows back after each test:
+Every suite except behaviour and repeat also runs in a live Emacs that has Hel
+loaded. The harness puts the windows back after each test:
 
 #+begin_src emacs-lisp
 (load-file "test/hel-node-tests.el")
@@ -296,8 +315,8 @@ batch run always tests the files on disk.
 
 #+begin_quote
 [!WARNING]
-Never run the behaviour suite in a live Emacs. Some of its commands open a
-minibuffer prompt, and the prompt waits for input inside your session.
+Never run the behaviour or repeat suite in a live Emacs. Some commands open
+a minibuffer prompt, and the prompt waits for input inside your session.
 #+end_quote
 
 * Writing tests

@@ -593,6 +593,26 @@ PROMPT is the prompt string that reader shows to user waiting for their
 answer. It is a part of the key to distinguish two calls of the same
 function with different prompts.")
 
+(defvar hel--last-edit nil
+  "The last completed edit as a `hel--repeat-command', or nil.")
+
+(defvar hel--last-selection-command nil
+  "The last compound selection as a `hel--repeat-command', or nil.")
+
+(defvar hel--repeat-replaying nil
+  "Non-nil while repeating saved command.")
+
+(hel-defvar-permanent-local hel--repeat-recording nil
+  "The command being recorded for repeat and its recursive-edit depth.")
+
+(hel-defvar-permanent-local hel--repeat-insert-session nil
+  "The Insert session being captured for repeat, or nil.
+Capture starts during a recorded command that enters Insert state and
+continues after that command finishes, until Insert state ends.  It holds
+that same command object and markers around the main cursor's inserted text.
+A successful return to Normal state saves the entry command with its final
+text for repeat; a failed entry or another exit discards the session.")
+
 (hel-defvar-permanent-local hel--narrowed-base-buffer nil)
 
 ;;; .
