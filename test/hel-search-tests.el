@@ -18,6 +18,31 @@
          (expand-file-name "hel-test-helpers"
                            (file-name-directory (or load-file-name buffer-file-name))))
 
+;;; Find character
+
+(ert-deftest hel-find-char-keeps-selection-while-reading ()
+  (-each '("foo |bar baz" "foo ^bar| baz" "foo |bar^ baz")
+    (lambda (input)
+      (-each '(hel-find-char-forward hel-find-char-backward
+               hel-till-char-forward hel-till-char-backward)
+        (lambda (command)
+          (-each '(nil t)
+            (lambda (extend)
+              (hel-test-with #'fundamental-mode input
+                (let ((selection (hel-selection))
+                      (pos (point))
+                      (read? nil))
+                  (cl-letf (((symbol-function 'read-char)
+                             (lambda (&rest _)
+                               (setq read? t)
+                               (should (= pos (point)))
+                               (should (equal selection (hel-selection)))
+                               ?x)))
+                    (funcall command extend))
+                  (should read?)
+                  (should (= pos (point)))
+                  (should (equal selection (hel-selection))))))))))))
+
 ;;; hel-partition-index
 
 (ert-deftest hel-partition-index-empty ()
@@ -199,6 +224,83 @@ The session searches from POS in DIRECTION over its cached vector."
 
 ;;; hel-search
 
+(ert-deftest hel-search-preview-is-a-selection ()
+  "Search previews select each match without publishing temporary selections."
+  (-each '(hel-search-forward hel-search-backward)
+    (lambda (command)
+      (-each '("foo" "" quit)
+        (lambda (input)
+          (hel-test-with #'fundamental-mode "foo ^bar| foo"
+            (let* ((window (selected-window))
+                   (buffer (current-buffer))
+                   (other (split-window))
+                   (selection (hel-selection))
+                   (start (if (eq command 'hel-search-forward) 9 1))
+                   (highlight-nonselected-windows nil)
+                   (select-active-regions t)
+                   (minibuffer-setup-hook nil)
+                   (hooks nil)
+                   (previews nil)
+                   (activate-mark-hook (list (lambda () (push 'activate hooks))))
+                   (deactivate-mark-hook (list (lambda () (push 'deactivate hooks))))
+                   (post-select-region-hook (list (lambda (_) (push 'select hooks)))))
+              (hel--switch-selection-owner)
+              (unwind-protect
+                  (cl-letf (((symbol-function 'hel-read-regexp)
+                             (lambda (_prompt)
+                               (with-temp-buffer
+                                 (set-window-buffer other (current-buffer))
+                                 (with-selected-window other
+                                   (run-hooks 'minibuffer-setup-hook)
+                                   (-each '("foo" "f" "zzz" "(" "foo" "")
+                                     (lambda (regexp)
+                                       (cl-letf (((symbol-function 'minibuffer-contents-no-properties)
+                                                  (lambda () regexp)))
+                                         (run-hook-with-args 'after-change-functions 1 1 0))
+                                       (with-current-buffer buffer
+                                         (hel--draw-main-cursor-in-window window)
+                                         (push (list (hel-selection)
+                                                     (hel-test-drawn-cursor-char window)
+                                                     (overlay-get (alist-get window hel--main-cursor-overlays)
+                                                                  'priority)
+                                                     highlight-nonselected-windows
+                                                     select-active-regions)
+                                               previews))))))
+                               (if (eq input 'quit)
+                                   (signal 'quit nil)
+                                 input)))
+                            ((symbol-function 'minibuffer-selected-window)
+                             (lambda () window))
+                            ((symbol-function 'run-with-idle-timer)
+                             (lambda (_seconds _repeat function &rest args)
+                               (apply function args)
+                               nil)))
+                    (funcall command)
+                    (should (= (length previews) 6))
+                    (-let [(first single no-match invalid recovered empty)
+                           (nreverse previews)]
+                      (should (equal (car first) (list (cons start (+ start 3)) 1)))
+                      (should (nth 3 first))
+                      (should-not (nth 4 first))
+                      (should (equal (cadr first)
+                                     (list (+ start 2) (+ start 3)
+                                           'hel-other-window-cursor nil)))
+                      (should (equal (car single) (list (cons start (1+ start)) nil)))
+                      (should (= (car (cadr single)) start))
+                      (should (= (nth 2 single) 1001))
+                      (should (equal (car no-match) '((8 . 9) nil)))
+                      (should (equal no-match invalid))
+                      (should (equal no-match empty))
+                      (should (equal first recovered)))
+                    (should-not hooks)
+                    (should-not highlight-nonselected-windows)
+                    (should select-active-regions)
+                    (if (equal input "foo")
+                        (should (equal (hel-selection) (list (cons start (+ start 3)) 1)))
+                      (should (equal (hel-selection) selection))))
+                (hel-search-stop)
+                (delete-window other)))))))))
+
 (ert-deftest hel-search-group-visibility ()
   "The bounds that `hel-match' returns decide visibility, not the whole match."
   (hel-test-with #'fundamental-mode "xfoo yfoo|"
@@ -269,7 +371,7 @@ The session searches from POS in DIRECTION over its cached vector."
               (should (equal starts (-sort #'< starts))))
             ;; Cached queries wrap around at both ends.
             (should (equal (hel-search-session-next-match-from-pos ss 10 1)
-                           '(2 17 20 nil)))
+                           '(2 (17 . 20) nil)))
             (should (= 0 (car (hel-search-session-next-match-from-pos
                                ss (point-max) 1))))
             (should (= 49 (car (hel-search-session-next-match-from-pos ss 3 -1))))
@@ -281,7 +383,7 @@ The session searches from POS in DIRECTION over its cached vector."
             (should-not (overlays-in (point-min) (point-max)))
             ;; While the scan runs, the query searches the buffer.
             (should (equal (hel-search-session-next-match-from-pos ss 1 -1)
-                           '(nil 394 397 nil))))
+                           '(nil (394 . 397) nil))))
         (setf (hel-search-session-timer ss) nil)
         (hel-search-session-cleanup ss)))))
 

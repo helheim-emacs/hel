@@ -75,7 +75,9 @@ of the full regexp match."
                        (-first-item match-data))]
     (cons start end)))
 
-(cl-defun hel-search (regexp &optional bound (direction 1))
+(cl-defun hel-search ( regexp &optional
+                       (direction 1)
+                       (bound (if (< direction 0) (point-min) (point-max))))
   "Find the first visible match for the REGEXP toward the DIRECTION.
 A match is visible when the bounds that `hel-match' returns for it are.
 Return list (MATCH-DATA OVERLAYS) where:
@@ -84,21 +86,20 @@ Return list (MATCH-DATA OVERLAYS) where:
 
 This function modifies the match data that `match-beginning',
 `match-end' and `match-data' access."
-  (or bound (setq bound (if (< 0 direction) (point-max) (point-min))))
   (let (found)
     (while (and (not found)
                 (/= (point) bound)
                 (re-search-forward regexp bound t direction))
-      (if (= (match-beginning 0) (match-end 0))
-          ;; Step over a zero-length match like "^" or "$" to ensure
-          ;; progress: the search finds it again at the same point.
-          (unless (= (point) bound)
-            (forward-char direction))
-        (-let* ((mdata (match-data t))
-                ((beg . end) (hel-match mdata)))
-          (when-let* ((visible (hel-range-visible-p (cons beg end))))
-            (setq found (list mdata (if (consp visible)
-                                        visible)))))))
+      (if (hel-nonempty-range-p (cons (match-beginning 0) (match-end 0)))
+          (-let* ((mdata (match-data t))
+                  ((beg . end) (hel-match mdata)))
+            (when-let* ((visible (hel-range-visible-p (cons beg end))))
+              (setq found (list mdata (if (consp visible)
+                                          visible)))))
+        ;; Step over a zero-length match like "^" or "$" to ensure
+        ;; progress: the search finds it again at the same point.
+        (unless (= (point) bound)
+          (forward-char direction))))
     found))
 
 (cl-defun hel-matches-in-range ( regexp from to
@@ -120,18 +121,16 @@ Return (RANGES . STOP) cons-cell, where:
                   (< (point) to)
                   (re-search-forward regexp to t))
         (cl-incf n)
-        (if (= (match-beginning 0) (match-end 0))
-            ;; Step over a zero-length match like "^" or "$" to ensure
-            ;; forward progress.
-            (unless (= (point) to)
-              (forward-char 1))
-          (-let [(beg . end) (hel-match)]
-            (when (hel-range-visible-p (cons beg end))
-              (push (cons beg end) ranges)))))
+        (if (hel-nonempty-range-p (cons (match-beginning 0) (match-end 0)))
+            (-let [(beg . end) (hel-match)]
+              (when (hel-range-visible-p (cons beg end))
+                (push (cons beg end) ranges)))
+          ;; Step over a zero-length match like "^" or "$" to ensure
+          ;; forward progress.
+          (unless (= (point) to)
+            (forward-char 1))))
       (cons (nreverse ranges)
-            (if (< n max-matches)
-                to
-              (point))))))
+            (if (< n max-matches) to (point))))))
 
 (defun hel-complement-ranges (ranges from to)
   "Return the parts between FROM and TO that RANGES do not cover.
@@ -142,11 +141,13 @@ produce no part between them.
   from (3 . 5) (8 . 9) to  =>  (from . 3) (5 . 8) (9 . to)"
   (let (result)
     (dolist (range ranges)
-      (when (< from (car range))
-        (push (cons from (car range)) result))
+      (let ((gap (cons from (car range))))
+        (when (hel-nonempty-range-p gap)
+          (push gap result)))
       (setq from (cdr range)))
-    (when (< from to)
-      (push (cons from to) result))
+    (let ((gap (cons from to)))
+      (when (hel-nonempty-range-p gap)
+        (push gap result)))
     (nreverse result)))
 
 ;;; Search session
@@ -303,11 +304,11 @@ START and END are the match bounds."
 (defun hel-search-session-next-match-from-pos (self pos direction)
   "Find the next search match from POS in DIRECTION.
 
-Return (INDEX START END CLOSED-OVERLAYS) on success where:
+Return (INDEX RANGE CLOSED-OVERLAYS) on success where:
 
 - INDEX            Position of the match in the session's overlay vector,
                    or nil while the scan is incomplete.
-- START, END       Match bounds.
+- RANGE            Match bounds as a (BEGIN . END) pair.
 - CLOSED-OVERLAYS  Closed overlays that currently hide the match.
 
 Return nil when no match exists."
@@ -324,13 +325,12 @@ Return nil when no match exists."
     (save-excursion
       (goto-char pos)
       (if-let* ((regexp (hel-search-session-regexp self))
-                (match (or (hel-search regexp nil direction)
+                (match (or (hel-search regexp direction)
                            (progn
                              (goto-char (if (< 0 direction) (point-min) (point-max)))
-                             (hel-search regexp pos direction)))))
-          (-let* (((match-data closed-overlays) match)
-                  ((start . end) (hel-match match-data)))
-            (list nil start end closed-overlays))))))
+                             (hel-search regexp direction pos)))))
+          (-let [(match-data closed-overlays) match]
+            (list nil (hel-match match-data) closed-overlays))))))
 
 (defun hel-search-session--next-match-from-pos-cached (self pos direction)
   "Find the next match from POS in DIRECTION among the scanned matches."
@@ -354,7 +354,7 @@ Return nil when no match exists."
                  (-filter (lambda (ov)
                             (and (invisible-p (overlay-get ov 'invisible))
                                  (overlay-get ov 'isearch-open-invisible)))))))
-      (list index start end closed-overlays))))
+      (list index (cons start end) closed-overlays))))
 
 ;;; Search: /, ?, n, N, *
 
@@ -383,18 +383,18 @@ when the user enters a regexp, and nil when the user cancels."
   (redisplay) ; To ensure `window-start' position is not stale.
   (let* ((ss (hel-search-start))
          (point (point))
+         (selection (hel-selection))
          (win-start (window-start))
          (win-hscroll (window-hscroll))
-         target opened-overlays timer)
+         ;; Selection used for preview should not rise any side effects.
+         (highlight-nonselected-windows t)
+         (select-active-regions nil)
+         (activate-mark-hook nil)
+         (deactivate-mark-hook nil)
+         (deactivate-mark nil)
+         matched? opened-overlays timer)
     (cl-flet*
-        ((highlight (start end &optional overlay)
-           (-doto (if overlay
-                      (move-overlay overlay start end)
-                    ;; Bug#77121: highlight overlays must be non-sticky at both ends.
-                    (make-overlay start end nil t nil))
-             (overlay-put 'face 'region)
-             (overlay-put 'priority 100)))
-         (update (regexp)
+        ((update (regexp)
            ;; Search for REGEXP from the original point in the selected
            ;; window and highlight the match.
            (hel-recenter-point-on-jump
@@ -406,22 +406,19 @@ when the user enters a regexp, and nil when the user cancels."
                        (match (progn
                                 (hel-search-session-restart ss regexp)
                                 (hel-search-session-next-match-from-pos ss (point) direction))))
-                 (-let [(_ start end closed-overlays) match]
-                   (goto-char (if (< direction 0) start end))
-                   (setq target (highlight start end target))
+                 (-let [(_ range closed-overlays) match]
+                   (hel-select range)
+                   (setq matched? t)
                    (-each closed-overlays #'hel-temporary-open-overlay)
                    (cl-callf append opened-overlays closed-overlays))
                ;; else
-               (-some-> target (delete-overlay))
-               (setq target nil)
+               (hel-set-cursor point)
+               (setq matched? nil)
                (hel-search-session-cleanup ss)
                (let ((message-log-max nil))
                  (message (propertize "No matches" 'face 'error))))
              (force-mode-line-update)))
          (after-change (_beg _end _len)
-           ;; Update once Emacs has handled all pending input. An input method
-           ;; commits a character together with events that change no text, so
-           ;; a skipped update would never run again.
            (let ((regexp (-> (minibuffer-contents-no-properties)
                              (hel-pcre-to-elisp))))
              (-some-> timer (cancel-timer))
@@ -429,39 +426,43 @@ when the user enters a regexp, and nil when the user cancels."
                           (lambda ()
                             (with-minibuffer-selected-window
                               (update regexp)))))))
-         (stop ()
-           (-some-> timer (cancel-timer)))
          (start ()
-           (add-hook 'after-change-functions #'after-change nil t)
-           (add-hook 'minibuffer-exit-hook #'stop nil t)))
+           (add-hook 'after-change-functions #'after-change nil t)))
       ;; main
       (deactivate-mark)
       (if-let* ((input (condition-case nil
-                           (minibuffer-with-setup-hook #'start
-                             (hel-read-regexp prompt))
+                           (unwind-protect
+                               (minibuffer-with-setup-hook #'start
+                                 (hel-read-regexp prompt))
+                             (-some-> timer (cancel-timer)))
                          (t nil)))
                 ((stringp input))
                 ((not (string-empty-p input))))
           (progn
             (hel-add-to-regex-history input)
-            (let ((regexp (hel-pcre-to-elisp input)))
-              (unless (equal regexp (hel-search-session-regexp ss))
-                (update regexp)))
-            (when target
-              (hel-recenter-point-on-jump
-                (hel-select (cons (overlay-start target) (overlay-end target))))
-              (delete-overlay target))
-            (-let [(open close)
-                   (->> opened-overlays
-                        (-separate (lambda (ov)
-                                     (and (< (overlay-start ov) (point))
-                                          (<= (point) (overlay-end ov))))))]
+            (hel-recenter-point-on-jump
+              (let ((regexp (hel-pcre-to-elisp input)))
+                (unless (and matched?
+                             (equal regexp (hel-search-session-regexp ss)))
+                  (update regexp))))
+            (-let* ((head (hel-selection-head))
+                    ((open close)
+                     (->> opened-overlays
+                          (-separate (lambda (ov)
+                                       (and matched?
+                                            (hel-char-in-range-p
+                                             head (cons (overlay-start ov)
+                                                        (overlay-end ov)))))))))
               (-each open #'hel-open-overlay)
               (-each close #'hel-close-temporary-opened-overlay))
             (setq hel-search--direction direction)
             ss)
         ;; else
         (hel-search-stop)
+        (apply #'hel-select selection)
+        (set-window-start nil win-start :noforce)
+        (set-window-hscroll nil win-hscroll)
+        (-each opened-overlays #'hel-close-temporary-opened-overlay)
         nil))))
 
 (defun hel-search-counter ()
@@ -554,10 +555,10 @@ index in `hel-search-counter' depends on point.")
                              (if (< dir 0) begin end)))
                       (match (hel-search-session-next-match-from-pos
                               hel-search--session pos dir)))
-            (-let [(_ start end closed-overlays) match]
+            (-let [(_ range closed-overlays) match]
               (when extend
                 (hel-create-secondary-selection))
-              (hel-select (cons start end) region-dir)
+              (hel-select range region-dir)
               (-each closed-overlays #'hel-open-overlay))))))))
 
 ;; N
@@ -900,10 +901,11 @@ found, the selection stays as it is.  EXTEND is as in `hel-move-to-pos'."
           (after-head (min (1+ head) (point-max)))
           ((from . start) (cond (extend (cons (point) (point)))
                                 ((< 0 dir) (cons head after-head))
-                                (t (cons after-head head)))))
+                                (t (cons after-head head))))
+          (char (read-char prompt t)))
     (-when-let (to (save-excursion
                      (goto-char start)
-                     (and (hel-find-char (read-char prompt t) dir exclusive?)
+                     (and (hel-find-char char dir exclusive?)
                           (point))))
       (hel-move-to-pos from to extend))))
 
