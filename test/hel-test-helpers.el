@@ -221,8 +221,11 @@ Compiling a query takes much longer than a test.")
 (defun hel-test-call-with-buffer (mode input function)
   "Call FUNCTION in a fresh buffer in major MODE with the marked text INPUT.
 The buffer is shown in the only window, and the windows come back
-afterwards.  A tree-sitter MODE without its grammar skips the test."
+afterwards.  A tree-sitter MODE without its grammar skips the test.
+The cursor type is `helix', whatever its default is, and a test of the
+`hybrid' look binds it."
   (let ((buffer (generate-new-buffer "*hel-test*"))
+        (hel-cursor-type 'helix)
         (kill-ring nil)
         (kill-ring-yank-pointer nil)
         (killed-rectangle nil)

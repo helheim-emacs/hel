@@ -165,6 +165,8 @@ use it."
   "g ;" #'hel-exchange-point-and-mark
   "_"   #'hel-trim-whitespace-from-selection
   "g v" #'hel-restore-cursors
+  "M-o" #'hel-select-outward-backward
+  "M-i" #'hel-select-inward
 
   ;; Surround
   "m m" #'hel-jump-to-match-item
@@ -222,6 +224,13 @@ use it."
 
 (hel-keymap-global-set :state 'normal
   ;; Node selection
+  "M-n" #'hel-select-next-sibling
+  "M-p" #'hel-select-previous-sibling
+  "M-b" #'hel-select-outward-backward
+  "M-e" #'hel-select-outward-forward
+  "M-a" #'hel-select-all-siblings
+  "M-I" #'hel-select-all-children
+  "M-j" #'hel-select-all-children
 
   ;; Text objects
   "m f"   #'hel-mark-function
@@ -248,6 +257,13 @@ use it."
   "m a c" #'hel-mark-around-comment
   "] c"   #'hel-mark-comment-forward
   "[ c"   #'hel-mark-comment-backward)
+
+(when hel-want-C-hjkl-keys
+  (hel-keymap-global-set :state 'normal
+    "C-k" #'hel-select-outward-backward
+    "C-j" #'hel-select-inward
+    "C-l" #'hel-select-next-sibling
+    "C-h" #'hel-select-previous-sibling))
 
 ;;;; Keys active while there are multiple cursors
 

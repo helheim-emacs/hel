@@ -176,48 +176,45 @@ in the command loop, and the secondary cursors can pick up on those instead."
 
 (with-eval-after-load 'eldoc
   ;; Add motion commands to the `eldoc-message-commands' obarray.
-  (eldoc-add-command 'hel-backward-char        ; h
-                     'hel-forward-char         ; l
-                     'hel-next-line            ; j
-                     'hel-previous-line        ; k
-                     'hel-forward-word-start   ; w
-                     'hel-forward-WORD-start   ; W
-                     'hel-backward-word-start  ; b
-                     'hel-backward-WORD-start  ; B
-                     'hel-forward-word-end     ; e
-                     'hel-forward-WORD-end     ; E
+  (eldoc-add-command 'hel-backward-char            ; h
+                     'hel-forward-char             ; l
+                     'hel-next-line                ; j
+                     'hel-previous-line            ; k
+                     'hel-forward-word-start       ; w
+                     'hel-forward-WORD-start       ; W
+                     'hel-backward-word-start      ; b
+                     'hel-backward-WORD-start      ; B
+                     'hel-forward-word-end         ; e
+                     'hel-forward-WORD-end         ; E
                      'hel-backward-word-end
                      'hel-backward-WORD-end
-                     'hel-first-non-blank      ; gh
-                     'hel-end-of-line-command  ; gl
-                     'hel-beginning-of-buffer  ; gg
-                     'hel-end-of-buffer        ; G
-                     'hel-search-forward       ; /
-                     'hel-search-backward      ; ?
-                     'hel-search-next          ; n
-                     'hel-search-previous      ; N
-                     'hel-find-char-forward    ; f
-                     'hel-find-char-backward   ; F
-                     'hel-till-char-forward    ; t
-                     'hel-till-char-backward   ; T
-                     'hel-select-up-backward         ; M-o, M-b
-                     'hel-select-up-forward          ; M-e
-                     'hel-expand-selection-backward
-                     'hel-expand-selection-forward
-                     'hel-select-down                ; M-i
-                     'hel-shrink-selection
-                     'hel-select-next-sibling        ; M-n
-                     'hel-select-previous-sibling    ; M-p
-                     'hel-mark-function-forward      ; ]f
-                     'hel-mark-function-backward     ; [f
-                     'hel-mark-class-forward         ; ]t
-                     'hel-mark-class-backward        ; [t
-                     'hel-mark-argument-forward      ; ]a
-                     'hel-mark-argument-backward     ; [a
-                     'hel-mark-entry-forward         ; ]e
-                     'hel-mark-entry-backward        ; [e
-                     'hel-mark-comment-forward       ; ]c
-                     'hel-mark-comment-backward))    ; [c
+                     'hel-first-non-blank          ; gh
+                     'hel-end-of-line-command      ; gl
+                     'hel-beginning-of-buffer      ; gg
+                     'hel-end-of-buffer            ; G
+                     'hel-search-forward           ; /
+                     'hel-search-backward          ; ?
+                     'hel-search-next              ; n
+                     'hel-search-previous          ; N
+                     'hel-find-char-forward        ; f
+                     'hel-find-char-backward       ; F
+                     'hel-till-char-forward        ; t
+                     'hel-till-char-backward       ; T
+                     'hel-select-inward            ; M-i
+                     'hel-select-outward-backward  ; M-o, M-b
+                     'hel-select-outward-forward   ; M-e
+                     'hel-select-next-sibling      ; M-n
+                     'hel-select-previous-sibling  ; M-p
+                     'hel-mark-function-forward    ; ]f
+                     'hel-mark-function-backward   ; [f
+                     'hel-mark-class-forward       ; ]t
+                     'hel-mark-class-backward      ; [t
+                     'hel-mark-argument-forward    ; ]a
+                     'hel-mark-argument-backward   ; [a
+                     'hel-mark-entry-forward       ; ]e
+                     'hel-mark-entry-backward      ; [e
+                     'hel-mark-comment-forward     ; ]c
+                     'hel-mark-comment-backward))  ; [c
 
 ;;;; Elisp (emacs-lisp-mode)
 
@@ -237,6 +234,23 @@ in the command loop, and the secondary cursors can pick up on those instead."
 
 ;; `emacs-lisp-mode' is inherited from `lisp-data-mode'.
 (add-hook 'lisp-data-mode-hook #'hel--emacs-lisp-mode-h)
+
+(dolist (hook '(lisp-data-mode-hook
+                scheme-mode-hook
+                inferior-emacs-lisp-mode-hook
+                inferior-lisp-mode-hook
+                inferior-scheme-mode-hook
+                clojure-mode-hook
+                cider-repl-mode-hook
+                fennel-mode-hook
+                hy-mode-hook
+                janet-mode-hook
+                racket-mode-hook
+                racket-repl-mode-hook
+                geiser-repl-mode-hook
+                sly-mrepl-mode-hook
+                slime-repl-mode-hook))
+  (add-hook hook #'hel-use-lisp-nodes))
 
 (defun hel--emacs-lisp-mode-h ()
   ;; Add legacy quotes marks to Hel surround functionality.

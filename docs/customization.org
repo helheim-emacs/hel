@@ -58,6 +58,23 @@ modify it from a major-mode hook. See its documentation and default value for
 the structure and examples.
 
 * Variables
+** Structural Selection
+
+~hel-use-selection-history~ controls =M-i= (=C-j=), which runs
+~hel-select-inward~. With the default value ~t~, the command restores the
+previous selection from expansion or a text object when history matches
+the selection; otherwise it navigates down. With ~nil~, it always navigates
+down, so repeated presses can enter nested forms after selecting a leaf.
+
+The option is buffer-local. For example, to use downward navigation alone
+in Emacs Lisp buffers:
+
+#+begin_src emacs-lisp
+(add-hook 'emacs-lisp-mode-hook
+          (lambda ()
+            (setq-local hel-use-selection-history nil)))
+#+end_src
+
 ** Regex Settings
 
 - ~hel-use-pcre-regex~ ::

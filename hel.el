@@ -39,6 +39,7 @@
 (require 'hel-cursors)
 (require 'hel-core)
 (require 'hel-text-objects)
+(require 'hel-structural-selection)
 (require 'hel-surround)
 (require 'hel-commands)
 (require 'hel-search)

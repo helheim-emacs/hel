@@ -47,6 +47,7 @@
 (require 'hel-core)
 (require 'hel-search)
 (require 'hel-text-objects)
+(require 'hel-structural-selection)
 (require 'hel-surround)
 (require 'avy)
 
@@ -1836,6 +1837,137 @@ COUNT, go on to the start of the COUNT-th comment."
               (bounds (hel-surround--remove char)))
     (-let [(_ beg end _) bounds]
       (hel-select (cons beg end)))))
+
+;;;; Structural selection
+
+(defvar hel--tree-selection-commands '(hel-select-inward
+                                       hel-select-outward-backward
+                                       hel-select-outward-forward
+                                       hel-select-next-sibling
+                                       hel-select-previous-sibling)
+  "Commands that share one mark-ring entry for a structural selection sequence.")
+
+;; M-i or C-j
+(hel-define-command hel-select-inward (count)
+  "Select inward COUNT steps through the syntax tree.
+When `hel-use-selection-history' is non-nil, retrace previous selections
+when possible. A negative COUNT selects outward."
+  :multiple-cursors t
+  :merge-selections t
+  (interactive "p")
+  (if (< count 0)
+      (hel-select-outward-backward (- count))
+    (when-let* ((producer (hel-node-producer)))
+      (hel--tree-select-inward producer count)
+      (hel-reveal-point-when-on-top))))
+
+;; M-o, M-b or C-k
+(hel-define-command hel-select-outward-backward (count)
+  "Select outward COUNT steps, putting point at the selection start.
+Each step selects the smallest larger syntax region around the selection.
+A negative COUNT selects inward, as `hel-select-inward' does."
+  :multiple-cursors t
+  :merge-selections t
+  (interactive "p")
+  (if (< count 0)
+      (hel-select-inward (- count))
+    (when-let* ((producer (hel-node-producer)))
+      (let ((origin (point))
+            (selection (hel-selection)))
+        (hel--tree-select-outward producer count -1)
+        (unless (or (memq last-command hel--tree-selection-commands)
+                    (equal selection (hel-selection)))
+          (hel-push-point origin))
+        (hel-reveal-point-when-on-top)))))
+
+;; M-e
+(hel-define-command hel-select-outward-forward (count)
+  "Select outward COUNT steps, putting point at the selection end.
+Each step selects the smallest larger syntax region around the selection.
+A negative COUNT selects inward, as `hel-select-inward' does."
+  :multiple-cursors t
+  :merge-selections t
+  (interactive "p")
+  (if (< count 0)
+      (hel-select-inward (- count))
+    (when-let* ((producer (hel-node-producer)))
+      (let ((origin (point))
+            (selection (hel-selection)))
+        (hel--tree-select-outward producer count 1)
+        (unless (or (memq last-command hel--tree-selection-commands)
+                    (equal selection (hel-selection)))
+          (hel-push-point origin))
+        (hel-reveal-point-when-on-top)))))
+
+;; M-n or C-l
+(hel-define-command hel-select-next-sibling (count &optional extend)
+  "Select the next sibling, completing the current node first if needed.
+Move COUNT steps; a negative COUNT moves backward.
+With EXTEND non-nil, extend the selection over siblings instead."
+  :multiple-cursors t
+  :merge-selections t
+  (interactive (list (prefix-numeric-value current-prefix-arg)
+                     hel-extend-selection))
+  (when-let* ((producer (hel-node-producer)))
+    (if extend
+        (hel--tree-extend-to-sibling producer count)
+      (let ((origin (point))
+            (selection (hel-selection)))
+        (hel--tree-select-sibling producer count)
+        (unless (equal selection (hel-selection))
+          (unless (memq last-command hel--tree-selection-commands)
+            (hel-push-point origin))
+          (hel-reveal-point-when-on-top))))))
+
+;; M-p or C-h
+(hel-define-command hel-select-previous-sibling (count &optional extend)
+  "Select the previous sibling, completing the current node first if needed.
+Move COUNT steps; a negative COUNT moves forward.
+With EXTEND non-nil, extend the selection over siblings instead."
+  :multiple-cursors t
+  :merge-selections t
+  (interactive (list (prefix-numeric-value current-prefix-arg)
+                     hel-extend-selection))
+  (hel-select-next-sibling (- count) extend))
+
+;; M-a
+(hel-define-command hel-select-all-siblings ()
+  "Create a selection for the current node and each of its siblings.
+For an only child, use the nearest parent with more than one child."
+  :multiple-cursors nil
+  :merge-selections t
+  (interactive)
+  (when-let* ((producer (hel-node-producer)))
+    (hel-with-each-cursor
+      (hel-extend-selection -1)
+      (let* ((selection (hel-selection))
+             (dir (or (hel-selection-direction selection) 1))
+             (ranges (if-let* ((node (hel--node-on-selection producer selection)))
+                         (hel--node-all-siblings producer node)
+                       ;; else
+                       (-some->> (hel-selection-head selection)
+                         (hel-node-enclosing producer )
+                         (hel--node-all-children producer)))))
+        (when ranges
+          (hel-select-ranges ranges dir))))
+    (hel-set-emacs-cursor)))
+
+;; M-I or M-j
+(hel-define-command hel-select-all-children ()
+  "Create a selection for each child of the current node."
+  :multiple-cursors nil
+  :merge-selections t
+  (interactive)
+  (when-let* ((producer (hel-node-producer)))
+    (hel-with-each-cursor
+      (hel-extend-selection -1)
+      (let* ((selection (hel-selection))
+             (dir (or (hel-selection-direction selection) 1)))
+        (when-let* ((node (or (hel--node-on-selection producer selection)
+                              (hel-node-enclosing producer (hel-selection-head selection))))
+                    (ranges (hel--node-all-children producer node)))
+          (hel-select-ranges ranges dir))))
+    (hel-set-emacs-cursor)))
 
 (hel-define-command hel-mark-a-surround ()
   :multiple-cursors t

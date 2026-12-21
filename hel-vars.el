@@ -211,6 +211,17 @@ Otherwise it is left as the standard ESC prefix (e.g. for `M-x')."
   :type 'boolean
   :group 'hel)
 
+(defcustom hel-use-selection-history t
+  "Whether `hel-select-inward' restores previous selections before navigating down.
+When non-nil, restore selections made before expansion or text object commands
+when the latest saved bounds match the selection, so downward steps retrace the
+selection path. Otherwise fall back to downward navigation. When nil, always
+navigate down. This option is buffer-local; set its default value to choose the
+behavior for buffers without a local setting."
+  :type 'boolean
+  :group 'hel)
+(make-variable-buffer-local 'hel-use-selection-history)
+
 (defcustom hel-mode-line-info
   '(:propertize
     ((hel-multiple-cursors-mode
@@ -555,7 +566,7 @@ command passes it as `:merge-selections' to `hel-define-command'.")
   "Selection steps made by expansion and text object commands, newest first.
 The newest step holds the latest selection; the oldest holds the selection
 before the chain began. With `hel-use-selection-history' non-nil,
-`hel-select-down' returns to the previous step.
+`hel-select-inward' returns to the previous step.
 Each `hel--selection-history-step' may hold data for its selecting command.")
 
 (hel-defvar-permanent-local hel--insert-head-inclusive? nil

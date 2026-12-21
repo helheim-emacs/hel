@@ -364,6 +364,53 @@ inside a pair it goes to the closing bracket."
     (hel-test-expect-chars "Cax<escape>" "fo¬ox¦\nba^rx|"
                            '(("ox" 1) ("rx" 1)))))
 
+;; The structural commands and the text objects start from the selection, so
+;; at a bare point they start from the cursor character.  In each row the
+;; text has no mark, so the cursor character is the character after `|',
+;; and `h' first moves it to the character before `|'.
+
+(hel-test-table cursor-char-structural
+  ;; M-o selects the smallest node that holds the cursor character and is
+  ;; larger than it.
+  (:mode emacs-lisp-mode "(foo| bar)" "hM-o" "(|foo^ bar)")
+  (:mode emacs-lisp-mode "(foo| bar)" "M-o" "|(foo bar)^")
+  (:mode emacs-lisp-mode "(foo| bar)" "lM-o" "(foo |bar^)")
+  ;; On a one-character node, M-o selects its parent.
+  (:mode emacs-lisp-mode "(a| b)" "hM-o" "|(a b)^")
+  ;; M-n and M-p take the siblings of the node under the cursor character.
+  (:mode emacs-lisp-mode "(a b| c)" "hM-n" "(a b |c)")
+  (:mode emacs-lisp-mode "(a b| c)" "hM-p" "(|a b c)")
+  ;; On whitespace no node is under the cursor character, so they take the
+  ;; nearest node on their side.
+  (:mode emacs-lisp-mode "(a b| c)" "M-n" "(a b |c)")
+  (:mode emacs-lisp-mode "(a b| c)" "M-p" "(a |b c)")
+  ;; A text object takes the object under the cursor character.
+  ("foo|." "miw" "foo|.")
+  ("foo|." "hmiw" "^foo|.")
+  ;; At the end of the buffer, M-o and `miw' start from the character
+  ;; before point, unless it is a newline.
+  (:mode emacs-lisp-mode "(a) foo|" "M-o" "(a) |foo^")
+  ("foo bar|" "miw" "foo ^bar|")
+  (:mode emacs-lisp-mode "foo\n|" "M-o" "foo\n|")
+  ("foo\n|" "miw" "foo\n|" :error "No word here"))
+
+(ert-deftest hel-behaviour-cursor-char-shrink-to-bare-cursor ()
+  "M-i back to the oldest entry of a chain of M-o that started at a bare
+cursor leaves the cursor bare, on the cursor character where it started."
+  (hel-test-with 'emacs-lisp-mode "(x (foo| bar))"
+    (hel-test-expect-chars "hM-oM-o" "(x |(foo bar)^)" '(("(foo bar)" -1)))
+    (hel-test-expect-chars "M-iM-i" "(x (fo|o bar))" '(("o" nil)))
+    (should-not (region-active-p)))
+  (hel-test-with 'emacs-lisp-mode "(x (foo| bar))"
+    (hel-test-expect-chars "M-oM-i" "(x (foo| bar))" '((" " nil)))
+    (should-not (region-active-p))))
+
+(ert-deftest hel-behaviour-cursor-char-shrink-to-one-character-region ()
+  "A chain of M-o that starts at a region of one character returns to a
+bare cursor on that character: the two are the same selection."
+  (hel-test-with 'emacs-lisp-mode "(x (f^o|o bar))"
+    (hel-test-expect-chars "M-oM-i" "(x (f|oo bar))" '(("o" nil)))))
+
 ;;; Motions: words
 
 (hel-test-table motion-w

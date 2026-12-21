@@ -19,6 +19,7 @@
 (require 'eldoc)
 (require 'hel)
 (require 'hel-commands)
+(require 'hel-structural-selection)
 (require 'hel-test-helpers
          (expand-file-name "hel-test-helpers"
                            (file-name-directory (or load-file-name buffer-file-name))))

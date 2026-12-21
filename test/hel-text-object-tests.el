@@ -439,7 +439,7 @@ tree-sitter query."
           (funcall command 1)
           (should (equal (hel-test-selection) expected))
           ;; `M-i' returns to the selection before the command.
-          (hel-select-down 1)
+          (hel-select-inward 1)
           (should (= (point) point))
           (should (= (mark) mark)))))))
 
@@ -602,7 +602,7 @@ tree-sitter query."
         (should (string-match-p "def h(self):\n        pass\n\n\\'" two))
         (hel-mark-around-function 1)
         (should (equal (hel-test-selection) two))
-        (hel-select-down 1)
+        (hel-select-inward 1)
         (should (equal (hel-test-selection) one))))))
 
 (ert-deftest hel-object-shrink-returns ()
@@ -611,7 +611,7 @@ tree-sitter query."
     (set-mark (point))
     (forward-char 6)
     (hel-mark-around-function 1)
-    (hel-select-down 1)
+    (hel-select-inward 1)
     (should (equal (hel-test-selection) "return"))))
 
 (ert-deftest hel-object-inherited-queries ()
@@ -1441,7 +1441,7 @@ scan, from every position and in both directions."
                          '("m f" "] f" "m i a" "M-n" "M-o" "M-a"))
                    '(hel-mark-function hel-mark-function-forward
                                              hel-mark-argument hel-select-next-sibling
-                                             hel-select-up-backward hel-select-all-siblings)))))
+                                             hel-select-outward-backward hel-select-all-siblings)))))
 
 ;;; Text objects: helpers
 
@@ -2639,7 +2639,7 @@ third one adds nothing, because the class holds no more methods."
     (hel-test-run #'hel-mark-around-function)
     (let ((first (hel-test-render)))
       (hel-test-run #'hel-mark-around-function)
-      (hel-test-run #'hel-select-down)
+      (hel-test-run #'hel-select-inward)
       (should (equal (hel-test-render) first)))))
 
 (ert-deftest hel-maf-then-shrink ()
@@ -2648,7 +2648,7 @@ third one adds nothing, because the class holds no more methods."
   (let ((text (hel-to--class-at "a\n\n" "|")))
     (hel-test-with #'python-ts-mode text
       (hel-test-run #'hel-mark-around-function)
-      (hel-test-run #'hel-select-down)
+      (hel-test-run #'hel-select-inward)
       (should-not (use-region-p))
       (should (equal (hel-test-render) text)))))
 

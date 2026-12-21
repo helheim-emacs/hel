@@ -526,8 +526,8 @@ a parser and Emacs 29 and 30.
 | =M-a= |       | select all siblings, a cursor on each | ~select_all_siblings~ |
 | =M-I= | =M-j=   | select all children, a cursor on each | ~select_all_children~ |
 
-=M-o= and =M-b= run ~hel-select-up-backward~, =M-e= runs
-~hel-select-up-forward~. The =C-hjkl= keys are bound only when
+=M-o= and =M-b= run ~hel-select-outward-backward~, =M-e= runs
+~hel-select-outward-forward~. The =C-hjkl= keys are bound only when
 ~hel-want-C-hjkl-keys~ is non-nil; =M-j= is always bound.
 
 No command selects from point to the edge of a parent: such a selection
@@ -590,6 +590,299 @@ global ~backward-sentence~, ~backward-word~ and ~forward-sentence~ do not
 run in Normal state. The nested Hel keymaps of minor modes come first in
 ~hel-mode-map-alist~, so a user's binding there wins: =]t= bound to
 ~tab-next~ in the nested keymap of ~tab-bar-mode-map~ hides the class motion.
+
+* Selection rules
+
+1. *Expand starts from the whole selection.* It selects the smallest region
+   that contains the selection and is larger than it, so the first =M-o=
+   always changes the selection. At a bare point the selection is the
+   cursor character, so on a one-character node such as =a=, =M-o= selects
+   the parent of =a=, as Helix does: selecting =a= would change only the
+   face of the same character. At the end of the buffer the selection is
+   empty, and =M-o= starts from the character before point, or does nothing
+   when that character is a newline.
+2. *Siblings are named nodes only.* Otherwise =M-n= would stop on every
+   comma.
+3. *Downward navigation optionally retraces selections.* =M-i= runs
+   ~hel-select-inward~; with the buffer-local option
+   ~hel-use-selection-history~ enabled (the default), it first restores
+   the previous selection from expansion or a text object, so the user can
+   retrace the selection path. When the option is disabled, the history is
+   empty, or its latest bounds differ from the selection, =M-i= instead
+   selects the first child of the node under the selection (rule 10), or of
+   the next sibling with children, so repeated presses can enter nested
+   forms even after selecting a leaf.
+
+   With no node under the selection, navigation starts at the next node;
+   without a node with children on that level, the selection stays. For
+   example, on the opening bracket of =(defun name (arg) body)=, successive
+   downward steps select =defun= and =arg=. Restoring history preserves the
+   selection's direction and returns to a bare cursor when the chain
+   started from one, so retracing the path restores the starting selection.
+4. *Each cursor has its own history*, through ~hel-cursor-variables~.
+5. *An embedded language uses the parser at point.* The commands pass no
+   parser to ~treesit-node-on~, which then uses the language at the start of
+   the range, and on Emacs 30 and later prefers a local parser.
+6. *Commands are Hel commands.* They use ~hel-define-command~ with
+   =:multiple-cursors t= and set the selection with ~hel-select~ or
+   ~hel-move-to-pos~.
+
+   =M-a= and =M-I= are the exception. They create secondary cursors, and Hel
+   would replay a =:multiple-cursors t= command for the new cursors too:
+   a new cursor on =[3, 4]= would select =3= and =4=. So they use
+   =:multiple-cursors nil= and visit the cursors that existed before the
+   command with ~hel-with-each-cursor~.
+
+   A command pushes the old point to the mark ring only when it changes the
+   selection. =mi=, =ma=, =]= and =[= push it. Expand and sibling selection
+   push it only at the start of a series of expand, shrink and sibling
+   steps, so returning through the mark ring skips intermediate selections.
+   Shrink, extending over siblings, =M-a= and =M-I= do not push it.
+7. *The command decides the direction of the new selection.* Each choice
+   comes from use, not from one rule:
+
+   | Commands                        | Point after the command |
+   |---------------------------------+-------------------------|
+   | =M-o= =M-b=                         | at the start            |
+   | =M-e=                             | at the end              |
+   | =miw= =maw= =miW= =maW= =mis= =mas= =mia= =maa= | at the end              |
+   | =mif= =maf= =mit= =mat= =mip= =map= =mic= =mac= | at the start            |
+
+   Point at the start keeps the beginning of a large object on screen; a
+   small object fits a forward selection. =M-o= can reach any size, so it
+   follows the large objects. The property ~hel-thing-selection-direction~
+   holds this edge.
+
+   When the command adds objects, on a repeat or with a count beyond ±1,
+   point goes to the edge where they were added: a second =maf= puts point
+   at the end of the next function, and =-2 miw= on =foo b|ar= selects
+   =foo bar= with point before =foo=. Shrink, =M-a=, =M-I=, =M-n= and =M-p=
+   keep the direction, so after =mif= the =M-n= shows the header of the next
+   function. At a bare point, =M-n= and =M-i= give a forward selection and
+   =M-p= a backward one. Other motions put point on their own side: =]f= at the
+   end, =[f= at the start.
+
+   *=v= works with motions*: =w=, =b=, =e=, ={=, =}=, =]f=, =M-n=, =M-p= and
+   the others keep the anchor of the selection and move point. =v= makes the
+   selection active at once, so at a bare point the character that the
+   cursor covers becomes a selection of one character, and a motion after a
+   command that deactivated the region extends that character too. A
+   selection of one character keeps its character: its anchor is the edge
+   of the character opposite to the motion. =h= and =l= move the head
+   character, the end character of the selection on the side of point, by
+   one, and the anchor character at the other end stays in the selection,
+   because a character motion works on characters. The other motions work
+   on gaps, so the selection holds whole words: a motion that would stop on
+   the anchor, where the selection would be empty, goes on to its next
+   stop, and =b= then gives back what =w= took across the anchor. =M-n= on
+   =(a ^b| c d)= selects =b c=. A sibling command against the selection
+   gives back its last node, and at the last node it turns around: =M-p= on
+   =(a ^b| c)= selects =a b=. From a selection with no node under it
+   (rule 10), the sibling commands extend to the nearest node on their
+   side.
+   =mi=, =ma=, =M-o=, =M-b=, =M-e= and =M-i= create a selection, so =v= does
+   not change them.
+8. *A count repeats the command.* =3 M-o= expands three times, =3 M-n= takes
+   three selection steps, including selecting the current node first when
+   it is only partly selected. A negative count reverses it: =-3 M-i= expands
+   three times. For =mi= and =ma= a count is the number of objects
+   ([[*Selecting an object][Selecting an object]]).
+9. *Commands start from the cursor.* The cursor of a selection is its last
+   character in a forward selection and its first character otherwise. At
+   a bare point the selection is the cursor character, so the cursor is that
+   character, the one that the screen shows, as in Helix, whose cursor is
+   always a one-character selection. =mi=, =ma= and the pair keys take the
+   object at the cursor, and the tree commands the node under the selection
+   (rule 10). =]= and =[= are motions: they go from the cursor, as the word
+   motions do, and take the object on their side of it.
+10. *The tree commands start from the node under the selection.* This is
+    the smallest named node that covers the selection without the
+    whitespace at its edges. =w= and =x= select trailing space and
+    indentation; without trimming, the space after =filterOid= in
+    =filterOid = [&]{…}()= would make the node the whole =init_declarator=.
+    Helix uses the whole region. When parents of that node have the same
+    range, the node under the selection is the outermost of them, because
+    the user sees such nodes as one selection: the Python =assignment= in
+    =x = 1= has no siblings, but its =expression_statement= has, so =M-p=
+    selects the function before it.
+
+    At a bare point the selection is the cursor character, and it counts as
+    a selection, as a one-character region does. A character is under the
+    node that it starts or ends, such as a bracket, and under a node without
+    children that holds it, such as a letter of a symbol or a space in
+    a string. No node is under a character between the children of a node,
+    such as the space or the comma between two arguments. The whitespace at
+    the edges does not count here either, so no node is under a region that
+    holds the comma between two arguments and a space on each side of it.
+
+    - =M-n= and =M-p= first select the node under the selection when it is
+      only partly selected, so a cursor on a closing bracket selects its
+      own node before another one. When the whole node is selected,
+      ignoring whitespace at the selection's edges, they select its next
+      or previous sibling; a one-character node is already fully selected
+      by a bare cursor, so it takes no extra press. With no node under the
+      selection, =M-n= selects the first child that starts after it, and
+      =M-p= the last child that ends before it. In extension mode they
+      extend over siblings as in rule 7, preserving the anchor.
+    - =M-o= selects the smallest node that holds the selection and is larger
+      (rule 1), whether a node is under it or not.
+    - =M-a= puts a cursor on the node under the selection and on its
+      siblings, and =M-I= on its children. With no node under the
+      selection, both take the children of the node around it: =M-a= in
+      =(f a | b)= puts a cursor on =f=, =a= and =b=.
+
+    The cursor character is the character after =|=, except in the rows
+    marked =h=, where =h= first moves it to the character before =|=. A dash
+    means that the selection stays.
+
+    #+begin_example
+    Text                    M-n           M-p                 M-o
+    name |(mode state)      (mode state)  (mode state)        (mode state)
+    name| (mode state)      (mode state)  name                name (mode state)
+    name| (mode state)   h  name          name                name
+    Callback |_callback,    _callback     _callback           _callback
+    Callback| _callback,    _callback     Callback            Callback _callback
+    Callback _callback|,    int x         Callback _callback  the list
+    Callback _callback|, h  _callback     _callback           _callback
+    f(_cal|lback)           _callback     _callback           _callback
+    foo|(x)                 (x)           (x)                 (x)
+    foo|(x)              h  foo           foo                 foo
+    (a| b)                  b             a                   (a b)
+    (a| b)               h  b             -                   (a b)
+    (a |b)                  -             a                   (a b)
+    (a | b)                 b             a                   (a  b)
+    #+end_example
+
+    The =|= takes no space, so =(a | b)= has two spaces. A row with
+    =Callback= is a parameter of a C function, with =int x= after it, so
+    =M-o= from the comma selects the whole parameter list. =name (mode
+    state)= is a Python call, so =M-o= from the space selects the call. On
+    =a= of =(a| b)=, =M-o= selects the list, because =a= is a one-character
+    node.
+
+    Without a parser the same rule works on sexps: the children are the
+    sexps in the innermost bracket pair around the cursor character, and
+    a symbol or a string that holds it is a leaf, so in a string =M-n=
+    selects the whole string before the sexp after it. In the C rows the
+    children of the bracket pair are sexps, so =M-n= on =_= of =_callback=
+    selects =_callback= before =int=. The =M-o= column holds with a parser
+    and in Lisp. In other buffers without a parser the syntax producer gives
+    smaller steps ([[*The syntax producer][The syntax producer]]): in ~c-mode~, =M-o= in
+    =_cal|lback= selects =callback= before =_callback=, and in =(a | b)= and
+    =(a| b)= it selects the inside of the brackets before the whole pair.
+
+The sibling and children commands use Helix's tree model
+(~helix-core/src/object.rs~ and ~movement.rs~). Hel selects a partly selected
+node before its siblings (rule 10) and uses these rules for parent and child
+navigation:
+
+- *A sibling command stays inside the parent.* At the last argument, =M-n=
+  keeps the selection. Helix climbs to the next sibling of the nearest
+  ancestor that has one, so from the last parameter of a C++ constructor it
+  jumps to the member initializer list. A parent with the same range as the
+  node counts as the node itself (rule 10).
+- *=M-a= climbs to the first parent with more than one named child* and puts
+  a cursor on each named child.
+- *=M-I= skips nodes that have one child with the same range*, such as
+  a Python =expression_statement= that holds only a =call=. With no named
+  children, the selection stays.
+
+** Node commands without a parser
+
+A sexp is a balanced expression defined by the buffer's syntax table,
+including its prefix characters, such as a quote. With no sexp left, a node
+command does not treat trailing whitespace as a node. The parent of a sexp
+is the innermost bracket pair around it, and a top-level sexp has the whole
+buffer as its parent, as a node has the root.
+=M-n= and =M-p= stay inside the pair, =M-a= puts a cursor on every sexp in
+the enclosing pair (every top-level form at top level), and =M-I= on every
+sexp inside the pair under the selection.
+
+* Expand and shrink
+
+Expand asks the producer for the regions around the selection as
+=(BEG . END)= pairs, keeps the ones that contain the whole selection and are
+larger, takes the smallest, and records the old selection in the cursor's
+history. The hook ~hel-node-source-functions~ chooses one producer: the Lisp
+producer in modes that call ~hel-use-lisp-nodes~, the tree-sitter producer
+with a parser, the syntax producer elsewhere. So expand with a parser uses
+nodes only, as Helix does.
+
+** The tree-sitter producer
+
+The producer starts from ~treesit-node-on~ over the selection and walks up
+with ~treesit-node-parent~, without the root. For the selection =abc, [1=
+in =return g(abc, [1, 2])= this gives =(abc, [1, 2])=, the region that
+Helix selects.
+
+** The syntax producer
+
+One ~syntax-ppss~ at the selection start describes what encloses it:
+element 9 lists all enclosing brackets, element 8 the start of the
+enclosing string or comment, and ~scan-lists~ turns each into a form. The
+producer returns:
+
+- *the word and the symbol at the selection start*, only on a word or
+  symbol constituent;
+  on a bracket the word is the bracket itself;
+- *the inside and the whole of the enclosing string*;
+- *the enclosing comment*, the bounds of =mic= without the indentation of
+  the first line and the line end of the last. A single line of a =//=
+  comment, or the text inside the markers, usually holds part of
+  a sentence, so neither is a step;
+- *the whole of each enclosing bracket pair, and the inside of the innermost
+  one*, without the whitespace after the opening and before the closing
+  bracket. An outer pair gives no inside, so each level costs one =M-o=;
+- *the sentence*, only in modes derived from ~text-mode~;
+- *the paragraph*.
+
+The word, the sentence and the paragraph come from their text objects, so
+expand and =mi= agree on them.
+
+The producer scans at the selection start and at the next position, because
+the first character of the selection can open a form: with the cursor
+character on =(= or on an opening quote, the first =M-o= selects the whole
+form or string. The Lisp producer scans both positions for the same
+reason.
+
+Each =M-o= asks for the regions around the selection where the chain began.
+So when expanding from =b= reaches =(b + c)=, the next step skips the
+inside of the outer pair.
+
+~syntax-ppss~ treats a string or a comment as one unit, so inside a comment
+expand goes from the word straight to the whole comment. In ~text-mode~,
+with point on "parenthetical":
+
+#+begin_example
+First sentence here. Second one, with (a parenthetical remark) inside.
+
+M-o once:    parenthetical
+M-o twice:   a parenthetical remark
+M-o 3 times: (a parenthetical remark)
+M-o 4 times: Second one, with (a parenthetical remark) inside.
+M-o 5 times: the whole paragraph
+#+end_example
+
+The sentence step follows ~sentence-end-double-space~. When it is t, the
+Emacs default, the single space after "here." ends no sentence, and the
+step is the whole line without its newline.
+
+** Why Hel does not build on expreg
+
+The idea comes from [[https://github.com/casouri/expreg][expreg]], but tests of expreg 1.4.1 in Emacs 31.1 show
+three misfits, and together they would replace all of its logic:
+
+1. *It expands from point, not from the selection.* A candidate that only
+   partly overlaps the selection gets selected: from =abc, [1= it selects
+   =1,=, where Helix selects =(abc, [1, 2])=. In Hel, =w=, =x= and =s=
+   leave arbitrary regions, so this case is common.
+2. *All cursors share one history*, in buffer-local variables, and contract
+   does not check the region against it.
+3. *It always puts point at the start and calls ~push-mark~.*
+
+expreg also mixes nodes with syntax-table steps in a tree-sitter buffer,
+while Helix and Hel use nodes only there. Both are GPL-3.0-or-later, so Hel
+may copy parts of it with the copyright notice.
 
 * Text objects
 ** Why Hel needs query files
