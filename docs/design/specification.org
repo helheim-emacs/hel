@@ -1,0 +1,551 @@
+#+title: Specification of Hel
+#+date: 2026-11-19
+
+This document is written by LLM for LLM. Read at your own risk.
+
+* Summary
+
+~hel-structural-selection.el~ and ~hel-text-objects.el~ bring the syntax-tree
+editing of Helix to Hel. They have two parts:
+
+- *Node selection.* The user expands and shrinks the selection, selects the
+  next or the previous sibling, and selects all siblings or all children.
+- *Text objects.* Word, WORD, sentence, paragraph, function, class, argument,
+  entry and comment work as =mi= / =ma= objects and as =]= / =[= motions, and
+  they all follow one set of rules ([[*One rule for every object][One rule for every object]]).
+
+Every command works in every buffer. With a tree-sitter parser the commands
+use the syntax tree; without one they use the syntax table: words, strings,
+comments, brackets, sexps and paragraphs. So =M-o=, =M-n= and =mif= work
+everywhere. Class and entry are the exception, because only a parser knows
+where they are. Without a parser, an argument is a piece of the text between
+parentheses, from one comma to the next. The code has no dependencies
+outside Emacs.
+
+~hel-surround.el~ adds a third part, the pairs of delimiters: brackets,
+quotes and HTML tags, which =mi( ma( md mr ms= select and edit
+([[*Pairs][Pairs]]).
+
+This document holds the rules that the code must keep and the reasons for
+them. The code holds how. The tests were written from this document, so
+a disagreement between them is a bug or a gap here.
+
+* Package layout
+
+- ~hel-commands.el~ holds the commands; the two machinery files define none.
+- Hel registers nothing with thingatpt. The property ~hel-thing-sources~
+  carries the =hel-= prefix, so putting it on ~word~ or ~function~ collides
+  with nothing: thingatpt reads only ~forward-op~, ~beginning-op~, ~end-op~
+  and ~bounds-of-thing-at-point~.
+- *A package recipe must include the =queries= directory*:
+  =:files (:defaults "queries")= for elpaca and MELPA. Without it no
+  language has a query.
+- *Hel has query files for the tree-sitter modes built into Emacs 31.1*:
+  Bash, C, C++, C#, CMake, CSS, Dockerfile, Elixir, Go, HEEx, HTML, Java,
+  JavaScript, JSON, Lua, PHP, Python, Ruby, Rust, TOML, TSX, TypeScript and
+  YAML, plus the shared =ecma=, =_typescript= and =c= files. Go module, Go
+  workspace and Markdown have none, as in Helix.
+- *The language name selects the directory*, as ~treesit-parser-language~
+  reports it (=c-sharp=, =cpp=, =tsx=), so no mapping table exists.
+- *Emacs 29.1 is the minimum.* Node selection works there; the class,
+  entry and query comment objects need Emacs 31.
+
+* Mode lifecycle
+
+Changing the major mode disables the buffer's Hel mode before the old setup
+is cleared, so its cursors and other resources are released. If global
+~hel-mode~ is enabled, it enables Hel with the new major mode's initial state;
+otherwise a buffer-local activation ends with the major-mode change.
+
+* Ranges as values
+
+Point and mark are an object with state, and secondary cursors replay each
+command on them. So commands read the selection once, compute with values,
+and commit once. Algorithms take and return values; leaf motions move point
+inside ~save-excursion~, because Emacs motions read the buffer only by
+moving.
+
+- A /range/ is a half-open cons ~(begin . end)~ with ~begin <= end~, compared
+  with ~equal~. ~hel-range~ builds one from two positions in any order.
+- A /direction/ is 1 or -1, a separate argument.
+- A /selection/ is ~(RANGE DIRECTION)~, the arguments of ~hel-select~, and
+  not ~(anchor . head)~, which looks like a range but has no order.
+  A selection of at most one character has no direction, and its
+  DIRECTION is ~nil~: it has nothing to grow from on either side, and the
+  user cannot turn it around. ~hel-select~ stores it as a bare cursor.
+  A longer range without a direction means that the caller has lost the
+  direction, so ~hel-select~ signals an error there instead of guessing an
+  end for point. An entry of the history of =M-i= holds a selection and
+  comes back as that selection.
+- A command is a function of the selection value: two equal values give
+  the same result. A bare cursor and an active region over the same one
+  character are one value, because the user cannot tell them apart, and
+  ~mark-active~ only stores the value. So commands ask ~hel-bare-cursor-p~,
+  and never ~use-region-p~ to decide what the user sees; a ~use-region-p~
+  in a command only guards code that needs a mark. The code that only
+  stores a selection, the writers and the merge, asks the length of the
+  range instead, because there the length is the question: a direction
+  needs at least two characters.
+- The line selection of an empty line is the one selection that its range
+  cannot tell apart: =x= on an empty line and a bare cursor there cover the
+  same newline. The user means different things by them, because Hel lets
+  the user decide at the destination where pasted text goes: after =x=,
+  =p= puts the text on a line of its own, and on a bare cursor it fills the
+  line. So this selection carries a third element, LINE?: ~(RANGE nil t)~.
+  LINE? is a private flag: code asks ~hel-line-selection-p~ and
+  ~hel-bare-cursor-p~ and never reads the flag, so that a value built by
+  hand without it stays valid. Every other selection leaves LINE? out, so a selection has one form and
+  ~equal~ agrees with what the user sees. The reader adds LINE? only when
+  the range is one empty line, so a stored value whose line has gained
+  text since reads back as a bare cursor, and no code has to keep the bit
+  in step with the buffer. The writer, ~hel-select~, makes one character
+  a bare cursor unless LINE? asks for the line selection, so no code makes
+  a line selection by accident. The line selection is not a bare cursor,
+  although it covers one character: the user sees a selected line, so it
+  acts as a line. =;= collapses it to a bare cursor, =d= and =c= put its
+  newline in the kill ring, and =s= keeps it as a selection.
+- The line selection of an empty line has the face of the region to the
+  edge of the window, as a selected line has, and a bare cursor on the same
+  line does not. So two selections that act differently also look
+  different. Hel paints it with the face ~region~ with ~:extend~, whatever
+  the theme gives ~region~, in the selected window only, as Emacs shows the
+  region.
+- A selection always exists. It is the active region when that is not
+  empty, and otherwise the /cursor character/: the character after point,
+  on which every command acts, as under the box cursor of Emacs and the
+  cursor of Helix. =h= and =l= move it by one character, and point moves
+  with it. The inactive mark plays no part, so a command outside Hel that
+  moves point always leaves the right cursor character, and no rule has to
+  guard against a stale mark. At the end of the buffer the selection is
+  empty. A direction belongs only to a selection of more than one
+  character: a forward one has its head character before point, the one
+  case where point is after the cursor. So =;= and =<Esc>= move point onto
+  the head character, =j= and =k= first collapse a selection onto it and
+  then keep its column, as Emacs keeps the column of point. =v j= and =v k=
+  move from the head character in the same way, and the character that
+  they reach becomes the new head character, so the cursor lands in the
+  column where it started. On a bare
+  cursor =;= stops the search, and =<Esc>= in wdired leaves wdired. A search
+  match of one character is a bare cursor too, so the first =<Esc>= on it
+  stops the search, while a longer match needs two presses.
+- =i= keeps the selected text and puts its head at the beginning, so typing
+  precedes a backward selection. =a= puts the head at the end and extends the
+  selection through the appended text, so either operation can be repeated on
+  the same selected text; entry sets this direction even when nothing is typed.
+- =c=, =o=, =O=, =I= and =A= put the anchor at the insertion position unless
+  =I= or =A= extends a selection, so ordinary typing selects the inserted text
+  on exit. When extending the selection is on, =I= and =A= keep its anchor and
+  extend to the insertion position, including the char there, so moving to a
+  line edge can retain the selected text.
+- Each cursor keeps its mark through Insert state. On exit the selection runs
+  between the mark and the insertion position, so native Emacs movement keeps
+  the anchor. On an empty line, exit leaves a bare cursor there, so the cursor
+  stays on that line rather than covering the preceding newline. Insert does
+  not preserve the distinction between a selected empty line and a bare cursor
+  on its newline.
+- =a= never leaves the line where the selection ends: when the selection
+  ends with a newline, the typing starts before it and the selection includes
+  the char after point on exit. This keeps appended text on the last selected
+  line, unlike Helix. =o= and =O= open a new line.
+- =M-;= does nothing on a bare cursor, as Helix swaps nothing on a cursor
+  whose anchor and head are one position. =_= does nothing on a bare
+  cursor, so =ms= on a blank wraps that blank. =_= trims only inside the
+  selection, and does nothing on a selection of blanks only, since nothing
+  would remain. =zn= does nothing on a bare cursor: a buffer narrowed to one
+  character is useless.
+- =d= and =D= leave the cursor in place, on the character after the
+  deleted text, as Helix and Vim do. On a bare cursor the user deletes
+  a character rather than text, so neither command puts it in the kill
+  ring, where a single character only clutters it. =d= then works like
+  =<Delete>=, and =D= like =<Backspace>=: the cursor goes onto the
+  character before the deleted one, or onto the first character at the
+  beginning of the buffer. =c= keeps the character of a bare cursor out of the kill
+  ring for the same reason. On an empty line =c= keeps the
+  newline and inserts the indentation of the mode, as for a selection of
+  whole lines.
+- =y= copies one character too, because the user asks for the copy, and
+  a character that is not on the keyboard is worth copying. =*= and =M-*=
+  take no pattern from one character: such a pattern is rarely wanted,
+  and it would replace the last search. =y= and =/= search for one
+  character.
+- =f=, =t=, =F= and =T= are motions from the cursor, the head character
+  of the selection, whatever the length of the selection. The search
+  starts after the head character, so the first step never stops on it:
+  the user would see nothing happen. The new selection takes the head
+  character in, as in Helix. So =t= skips the character right after the
+  cursor, and a repeated =t= moves on. When the character is not found,
+  the selection stays.
+- The lines of a selection run from the line of its first character to
+  the line of its last character. So a selection that ends with a newline
+  does not take the next line in, and a bare cursor on a newline has the
+  line that this newline ends. =x=, =>=, =<= and =J= follow this rule,
+  and =o= and =] SPC= add lines after the line of the last character.
+- A command that edits around the selection, such as =J=, =>=, =<=, =ms=
+  and =mr=, keeps the selection on its text. Text inserted at either end
+  stays outside the selection, and when the command replaces the text of
+  the selection, the selection covers the new text. So =J= on a newline
+  leaves the cursor on the space that replaces it, and =mr= on
+  a delimiter leaves the cursor on the new delimiter.
+- =J= joins the selected lines, and a selection within one line with the
+  next line. On the last line of the buffer =J= does nothing, because
+  there is no next line. Joining the line above would change a line that
+  is not selected, and joining with the final newline would remove it,
+  while a buffer always ends with a newline.
+- =p= on a bare cursor pastes after the cursor character and =P=
+  before it. Like =a=, =p= keeps to the line: on a newline the text goes
+  before the newline. =n= and =N= search from the edge of the selection,
+  so from a bare cursor =n= starts after the cursor character and never
+  finds the match that the cursor is already on.
+- Paste puts the text where the selection says, never where the text
+  says, so the user chooses at the destination. After whole lines the text
+  goes on lines of its own, and elsewhere into the line. The text takes
+  the shape of the place: on lines of its own it ends with a newline, and
+  in a line it loses its last newline. A blank line before that newline
+  is text, and it stays. =C-p= reads the shape back from the selection,
+  which is the pasted text, so each cursor keeps the shape of its own
+  paste.
+- A buffer should end with a newline, and saving adds one. The commands
+  that select whole lines, =x=, =X=, =%= and =gj= when it extends a line
+  selection, add it early when their selection reaches a last line without one, so
+  that the last line is a whole line like any other. Other commands, such
+  as =>=, leave the buffer without it, and paste reads the selection as it
+  is.
+- =R=, =p=, =P=, =n=, =N= and the node commands keep the direction of the
+  old selection, and give a bare cursor, which has none, a default:
+  forward, or the direction of the motion. So =R= on a bare cursor
+  replaces the cursor character, and the cursor ends on the last character
+  of the pasted text. =v= on a bare cursor leaves it bare: the next motion
+  keeps its character and grows the selection the way the motion goes.
+- =mm= moves the cursor character from a bracket to its match, and from
+  inside a pair to the closing bracket, as in Helix. When extending, the
+  head character moves and the anchor character stays, as with =h= and =l=.
+- Two levels write the selection. Two primitives store it: ~hel-select~
+  stores a selection value, an active region from a range and a direction,
+  or a bare cursor for one character, and ~hel-set-cursor~ stores a bare
+  cursor from point. Two motions decide where the cursor goes and end with
+  a primitive.  ~hel-move-onto-char~ goes to a character, for =h=, =l= and
+  =mm=, and computes the direction itself. ~hel-move-to-pos~ goes to a
+  position, for every other motion: it selects the text that the motion
+  passed over, or leaves a bare cursor when it has no start, as the jumps
+  =gg=, =G= and the mark ring do. A motion that passes over text starts at
+  the head character, never at point, so a bare cursor and a forward
+  selection with the same head character give the same result. The
+  selection takes the head character in, unless a word or a gap ends right
+  past it on the way, see
+  [[*Moving to the edge of an object][Moving to the edge of an object]]:
+  =gh= on the =a= of =bar= selects =ba= with the text before it, and =gl=
+  on its =r= selects the text after it. A selection that would be empty keeps the
+  head character. The line-edge motions =gh=, =gs= and =gl= also keep a character
+  that is a complete word or gap by itself: there is no rest of that word or gap
+  to leave it with. The two kinds differ when extending: a motion to a character
+  keeps the anchor character, see below.
+- Emacs commands that read the text before point, such as
+  =eval-last-sexp= and =pp-eval-last-sexp=, are written for a bar between
+  characters. In Normal state they see point at the end of the selection,
+  so on a closing bracket they read the whole list. =show-paren-mode= sees
+  point beside the bracket at the head of the selection, so it shows the
+  pair only when the cursor is on a bracket, rather than beside one.
+- =v= is a flag, ~hel-extend-selection~, not a state of its own: Helix
+  needs a Select keymap because a key names one function, while in Hel the
+  ~interactive~ form of a command reads the flag and passes it on as the
+  argument EXTEND, so one command serves both modes. No helper reads the
+  flag, so Lisp code chooses the mode by the argument. The command, the
+  change of state and the window switch are the only writers, and the
+  command takes its argument as a minor mode does.
+- The commands that act on the selection take no count: a count used to
+  say how many characters to take without a selection.
+- An active selection is never empty. =h= and =l= move the end character of
+  an extended selection and keep the character at the anchor, because they
+  work on characters; the other motions work on gaps and never stop on the
+  anchor, so =b= gives back what =w= took.
+- Each window keeps its own selection: point belongs to the window and the
+  mark to the buffer, so a switch between two windows on one buffer saves
+  the selection of the window that the user leaves and restores the one of
+  the window that the user enters, unless point has moved there. When the
+  window that owned the selection was deleted or shows another buffer, the
+  window that the user enters still gets its own selection, not the mark
+  that the gone window left.
+- The cursors are values ~(ID . SELECTION)~: one reader returns
+  them all, an algorithm computes a new list, and one writer moves the
+  cursors by their ID, so each secondary cursor keeps its kill ring. The
+  value holds no flag of an active region, because the user cannot see it:
+  two cursors that look the same have equal values, and the writer leaves
+  a cursor alone when its value has not changed. The merge
+  after a command joins overlapping selections; the main cursor survives a
+  merge with its own state, because the cursors are interchangeable and
+  then no state is copied. A merged selection of one empty line is a line
+  selection when any cursor of the group selects the line. The set of cursor kinds is closed and the main
+  cursor has no data of its own, so plain values serve where generic
+  functions over two structs would only dispatch. The secondary cursors replay
+  a command in buffer order, which keeps the cost of ~syntax-ppss~ linear in
+  the number of cursors.
+- When any run of a command sets ~deactivate-mark~, as an edit does, every
+  cursor ends with an inactive mark, not only the main one, which the
+  command loop of Emacs deactivates. So all cursors end in one form, also
+  when the command edits at some of them only. The next command needs
+  that: =x= selects the line at a bare cursor but adds the next line at
+  a line selection, so after a mix of the two one =x= would give the cursors
+  different selections.
+- The commands over all cursors read the selection of each cursor, so
+  a bare cursor takes part with its cursor character. =M-)= and =M-(=
+  rotate the cursor characters of bare cursors as they rotate longer
+  selections. =M--= selects from the beginning of the first selection to
+  the end of the last one, and the inactive mark of a bare cursor plays no
+  part. =&= lines up the head characters, the characters under the
+  cursors. =s= searches only inside the selections that are not bare
+  cursors, because a search inside one character makes little sense: when
+  every selection is a bare cursor =s= does nothing, and otherwise the
+  matches replace all cursors.
+- Interactive search previews the match as the main selection, in the same
+  forward direction as the accepted match, so the cursor and the highlighted
+  text agree. Preview updates do not run mark hooks or replace the primary
+  selection, and cancellation or an empty submission restores the starting
+  selection, so temporary matches are not committed.
+- The search session is an object, a ~cl-defstruct~ that owns a timer,
+  overlays and a buffer. The scans that it runs are algorithms over
+  positions outside it: ~hel-matches-in-range~ collects the visible
+  matches, and ~hel-lower-bound~ and ~hel-upper-bound~ answer the queries
+  over the sorted matches, so each works without a timer or a window.
+- "Selection" means a selection as a value, "range" any range, and "region"
+  a function that reads point and mark, as in Emacs.
+- ~hel-motion-loop~ checks point after each step, because Emacs motions
+  return different values or nothing.
+- A blank is a whitespace character other than a line end.
+  ~hel-whitespace-chars~ names the line ends, because their syntax differs
+  by mode. Word motions stop at logical lines; ~forward-word~ stays their
+  base for CJK categories.
+
+Accepted limits: the query cache lasts the session, so editing a query file
+needs a restart. A cycle of =inherits:= lines signals
+~excessive-lisp-nesting~, which ~hel-treesit--query~ catches. The sexp
+parent scans every enclosing level, 2 ms at depth 16.
+
+* Cursors
+
+A /selection/ is what a command changes: a range with a direction. The
+user works only with selections. A buffer has one main selection and any
+number of secondary selections. A selection of one character looks like
+a cursor on the screen, a bare cursor, but that is a difference in the
+look, not a second kind of object.
+
+A /cursor/ is the object that carries a selection with its state: point,
+the cursor character, the mark, the kill ring, the variables of
+~hel-cursor-variables~ and an ID. The main cursor keeps its state in
+Emacs, and each secondary cursor keeps it in an overlay. Code reaches the
+cursors when it must run at a selection with all of that state, as
+a command does.
+
+- *Two functions move the state of a cursor*: /save/ copies point, the mark
+  and the variables of each cursor from Emacs into an overlay, and /load/
+  copies them back. They neither draw nor delete, so every other operation
+  combines them: a command runs for a secondary cursor between a load and a
+  save, the main cursor waits in a hidden overlay meanwhile, and
+  ~hel-make-cursor-main~ loads a secondary cursor and deletes it. The main
+  cursor gets its state back also when the command signals an error. One pair
+  of functions serves every move of the whole state, so the two kinds of
+  cursor cannot drift apart.
+- *A selection goes straight into a secondary cursor.* Code that works on
+  all cursors at once, such as the merge of overlapping selections, undo
+  and =s=, reads the cursors as values and writes new values back. A value
+  holds only the selection, so its writer moves point and the mark of the
+  overlay and sets whether the region is active. A trip through Emacs
+  would load and save every variable of every cursor to change two
+  positions. A new secondary cursor is a save of the main cursor, so it
+  takes the kill ring and the other variables from it, and then gets its
+  own selection the same way.
+- *A cursor where the command fails is deleted, and the other cursors go
+  on.* A cursor that the command did not change differs from the cursors
+  that it did change, and the next command would act on it as on a result:
+  after =]f=, =d= would delete a function at every cursor but this one. The
+  kind of error does not matter, so a cursor without a function is deleted
+  in the same way as a cursor on read-only text. When the main cursor fails,
+  the nearest secondary cursor becomes the main one. When the command fails
+  at every cursor, it has no result to keep, so every cursor stays and the
+  user sees the error. Before the deletion Hel saves the cursors for =gv=,
+  which brings the deleted ones back.
+- *During a command for a secondary cursor its drawing is off the buffer*,
+  so that the command does not see the cursor it runs for. A command that
+  asks whether a secondary cursor stands at point means another cursor.
+- *The state keeps point and the mark, not the cursor value.* The value
+  loses an inactive mark far from point, and Insert state needs it: the
+  exit after =a= reads it, and so does =C-x C-x=.
+- *A secondary cursor keeps point and the mark as two empty overlays*, not
+  as markers. Emacs walks every marker of a buffer on each edit, so with
+  markers an edit costs time in proportion to the number of cursors, and
+  a command that edits at every cursor costs the square of it. Overlays
+  live in a tree. Point advances on an insertion at its position, as
+  a marker of insertion type t, and the mark does not.
+- *The state decides the shape of a cursor.* In Normal state every cursor
+  is a box over its head character, as in Helix: the character after point,
+  or the character before point in a forward selection. Hel draws the box
+  of the main cursor too, so the cursor of Emacs is hidden on a graphic
+  display; a text terminal shows it anyway, at point. One setting,
+  ~hel-cursor-type~, chooses between this look of Helix and a /hybrid/ one,
+  which shows point as a bar. A box changes its width from character to
+  character with a proportional font, and the bar does not; the bar also
+  shows where Emacs commands act. In the hybrid look the main cursor has
+  a box only when it is a bare cursor, because the box then shows the one
+  character that the bare cursor selects, and by default it looks like the
+  region. The region shows any other selection, and a box there would only
+  add a cell of region colour on a newline and cover the highlight of
+  ~show-paren-mode~ on a bracket. Every cursor lies above the region of
+  Emacs and above the highlight of ~show-paren-mode~, so a cursor on
+  a bracket stays visible and only the matching bracket is highlighted.
+  The background of the main cursor is the cursor color of the theme, and
+  its character takes the background of the default face, as under the
+  box cursor of Emacs, so the character stays readable on a dark cursor
+  in a light theme and on a bright cursor in a dark theme. The selected window
+  draws its box over the head character of the selection. When region
+  highlighting is enabled in non-selected windows, the window that owns the
+  selection also keeps its box over the head and above highlights, so a
+  minibuffer preview keeps the cursor on the selected text. Other windows draw a
+  dimmer box over the character after their own point, below highlights, so the
+  matches that Consult previews stay fully visible. The selected window of a
+  frame without focus draws the dimmer box too, as Emacs draws a hollow cursor
+  there. A box over trailing whitespace is a display string of
+  its character, because the face of ~show-trailing-whitespace~ replaces
+  every face of buffer text and leaves the text of a display string alone.
+  A cursor is always visible. A hidden character has no cell in the text
+  where a face could show: invisible text, such as a folded section in
+  Org mode, and a character that a ~display~ spec draws in the fringe,
+  such as the prefix of a line in ~diff-mode~. A box over a hidden
+  character becomes a hollow box over the first character after it that
+  is not hidden, in the colour of the face of the box. After a fold that
+  is the newline at the end of the visible line, so the hollow box stands
+  after the ellipsis. Point stays on the hidden character, and the hollow
+  box says that the character under it is not selected. A hollow box means
+  only this: an unfocused window shows its box filled with the dimmer face.
+  In Insert state every cursor is a position: a bar on a graphic display, and
+  in a text terminal a box over the character after point, because a bar
+  string there would push the line one cell to the right. A box on
+  a newline or at the end of the buffer is a cell of one space, and the
+  cursor of Emacs stands on that cell, inside the box. A major mode that
+  hides the cursor hides every cursor, because a cursor means nothing in
+  its buffer; the regions stay. The display is
+  the frame of the selected window when Hel draws. Emacs state uses an
+  underscore and names a face only for its main cursor. Normal and Insert
+  state name the faces of their main and secondary cursors, and =v= gives
+  both one face. One function answers the whole look of a cursor for its
+  role: the main cursor, the main cursor in another window, or a secondary
+  cursor. One painter puts the shape on an overlay for every role, and
+  the cursor of Emacs takes the rest, because the set of roles is closed.
+- *The names are main and secondary.* Helix says primary and secondary,
+  but in Emacs "primary" names the X selection that
+  ~select-active-regions~ fills, and Hel's window switch binds that
+  variable. "Secondary selection" also names a facility of X, but few
+  programs use it today, so Hel takes the name. A secondary cursor is
+  a full cursor that waits in a container, so no name calls it fake.
+- *A name says "selection" or "cursor" by what its caller asks for.*
+  A function that takes ranges and selects them, or reads them, says
+  "selection", even when it creates or deletes cursors to hold them:
+  ~hel-select-ranges~, ~hel-create-secondary-selection~ and
+  ~hel-merge-overlapping-selections~. A function that handles a cursor
+  that its caller holds, or runs code in the context of a cursor, says
+  "cursor": ~hel-with-each-cursor~, ~hel-make-cursor-main~. So the reader
+  sees from the name whether a call touches only ranges or the whole
+  state. The names of the look say "cursor" too, because a selection
+  looks like a cursor on the screen.
+- *The feature keeps the name "multiple cursors".* Users know the feature
+  by this name, so its mode, options and dispatch keep it, and so does
+  ~hel-cursor-variables~.
+- *Each window has one overlay of the main cursor*, in one list of these
+  overlays for all windows, and only the function that draws it writes
+  that list and the record of the window that showed it last. A deleted
+  window leaves its overlay in its buffer, and Emacs gives no hook for the
+  deletion, so a change of the window configuration deletes the overlays
+  of dead windows, in every frame.
+- *Emacs state has no secondary cursors.* Emacs commands know nothing of
+  them, so the change to Emacs state removes them itself. Every road into
+  Emacs state, such as =magit-blame-mode= or the end of a wdired edit, keeps
+  the rule without code of its own. No other state removes them: a user
+  who gives Dired Normal state keeps the cursors after a wdired edit.
+
+* Commands
+** Node selection
+
+| Key | Extra | Action                                | Helix command       |
+|-----+-------+---------------------------------------+---------------------|
+| =M-o= | =C-k=   | expand to the enclosing node          | ~expand_selection~    |
+| =M-i= | =C-j=   | restore history or navigate down      | ~shrink_selection~    |
+| =M-n= | =C-l=   | select the next sibling               | ~select_next_sibling~ |
+| =M-p= | =C-h=   | select the previous sibling           | ~select_prev_sibling~ |
+| =M-b= |       | expand, with point at the start       | ~expand_selection~    |
+| =M-e= |       | expand, with point at the end         | ~expand_selection~    |
+| =M-a= |       | select all siblings, a cursor on each | ~select_all_siblings~ |
+| =M-I= | =M-j=   | select all children, a cursor on each | ~select_all_children~ |
+
+=M-o= and =M-b= run ~hel-select-up-backward~, =M-e= runs
+~hel-select-up-forward~. The =C-hjkl= keys are bound only when
+~hel-want-C-hjkl-keys~ is non-nil; =M-j= is always bound.
+
+No command selects from point to the edge of a parent: such a selection
+holds a closing bracket without its opening one, so it cannot be copied,
+cut or surrounded.
+
+** Text objects and motions
+
+| Keys                   | Object                | Sources, in order                          |
+|------------------------+-----------------------+--------------------------------------------|
+| =mw= =miw= =maw=             | word                  | motion ~hel-word-motion~                     |
+| =mW= =miW= =maW=             | WORD                  | motion ~hel-WORD-motion~                     |
+| =m.= =mis= =mas=, =]s= =[s=      | sentence              | motion ~hel-sentence-motion~                 |
+| =mp= =mip= =map=, =]p= =[p=, ={= =}= | paragraph             | motion ~hel-paragraph-motion~                |
+| =mf= =mif= =maf=, =]f= =[f=      | function              | query =function=, motion ~hel-function-motion~ |
+| =mt= =mit= =mat=, =]t= =[t=      | class or type         | query =class=                                |
+| =mA= =mia= =maa=, =]a= =[a=      | argument or parameter | query =argument=, the syntax table           |
+| =mie= =mae=, =]e= =[e=         | entry                 | query =entry=                                |
+| =mc= =mic= =mac=, =]c= =[c=      | comment               | query =comment=, the syntax table            |
+
+Each object has four commands, such as ~hel-mark-function~,
+~hel-mark-around-function~, ~hel-mark-function-forward~ and
+~hel-mark-function-backward~. =)= and =(= run the function motions in
+~prog-mode-map~ and the sentence motions in ~text-mode-map~.
+
+=]p= and =[p= are the same commands as =}= and ={=, because two different
+pairs of paragraph motions are hard to tell apart.
+
+The word motions run the same algorithm as =]= and =[= over ~word~ and
+~WORD~, from the cursor: =w= to the start of the next word, =b= back to
+the start, =e= to the end, and ~hel-backward-word-end~ (=ge= in Vim) back to
+the end of the previous word, with point after its last character. A word
+is a /body/, and a /fence/ stands between two bodies. A fence is a line
+end, a separator, or a bracket at the edge of a run of non-blank
+characters, and fences in a row, with the blanks between them, count as
+one. A word motion never crosses a fence: the fence and the indentation of
+a line are each a step of their own. It does not push the mark ring,
+because it runs on most keystrokes.
+As in Helix, =ge= is not bound, because =g e= goes to the end of the buffer.
+
+A paragraph is a run of lines between blank lines in every buffer, with
+a parser or without one. Grammars rarely have a paragraph node, and the
+ones that exist do not follow this rule. ~forward-paragraph~ reads
+~paragraph-start~ and ~paragraph-separate~, which the C-like tree-sitter
+modes set to fill comments; there a blank line still ends a paragraph, and
+a line with only =//= does not.
+
+A paragraph starts at the beginning of its first line, also when that line
+is indented. So the cursor in that indentation is inside the paragraph:
+=mip= selects it and ={= goes to the start of the same line.
+~start-of-paragraph-text~ measures from the first character of text and
+would skip the paragraph, so ~hel-paragraph-motion~ first moves to the end
+of the line and then back.
+
+** Key bindings
+
+All bindings go into ~hel-normal-state-map~ as plain bindings, so in
+a buffer without a parser =M-a=, =M-b= and =M-e= work on sexps, and the
+global ~backward-sentence~, ~backward-word~ and ~forward-sentence~ do not
+run in Normal state. The nested Hel keymaps of minor modes come first in
+~hel-mode-map-alist~, so a user's binding there wins: =]t= bound to
+~tab-next~ in the nested keymap of ~tab-bar-mode-map~ hides the class motion.
+
+* Tests
+
+The tests live in ~test/hel-node-tests.el~, ~test/hel-text-object-tests.el~,
+~test/hel-word-motion-tests.el~, ~test/hel-selection-tests.el~ and
+~test/hel-surround-tests.el~. Many were written from this document alone,
+and their docstrings name the section they check. The protocol laws run on
+the sentence motion, the Python query, and the comments of the syntax
+table. The harness binds ~hel-treesit-queries-directory~ to the =queries=
+directory of the repository, so a package build without it does not make
+the tests skip.

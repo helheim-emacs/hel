@@ -48,12 +48,6 @@ runs it.
 | ~search~      | the helpers of search: binary search, match ranges, the session     | yes        |
 | ~surround~    | the bounds of quotes and brackets, and the limits that comments set | yes        |
 
-The *behaviour* suite presses keys through the real keymaps and compares the
-text, the selection, the cursors and the state with the expected ones. Its
-cases are tables of rows like ~("foo |bar baz" "w" "foo ^bar |baz")~: the
-text before, the keys, and the text after. Some commands in it reach
-a minibuffer prompt, so this suite runs only in batch.
-
 The *node*, *text-object*, *word-motion* and *selection* suites call the
 commands and the functions of Hel directly. The *search* suite tests pure
 functions and the search session, without the minibuffer. The *surround*
@@ -265,16 +259,6 @@ pseudo-terminal of 30 rows and 100 columns. Two files make this work:
 A test that passes in batch and fails here depends on the display. It
 shows either a bug that users meet, or a test that expects what only batch
 does.
-
-Three rows of the =motion-line= table fail here. In a frame, =j= and =k=
-move by screen lines, because ~line-move-visual~ is t by default:
-
-- =gl= sets ~temporary-goal-column~ to ~most-positive-fixnum~, and the
-  next =j= or =k= fails with "Args out of range".
-- =k= on the first line leaves point where it is. With
-  ~line-move-visual~ set to nil, it moves point to the start of the line.
-
-Batch Emacs moves by logical lines, so these rows pass there.
 
 * Continuous integration
 

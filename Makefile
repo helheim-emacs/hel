@@ -47,7 +47,7 @@ endif
 # input, a prompt in a test fails at once instead of waiting.
 BATCH := timeout $(TIMEOUT) $(EMACS) -Q --batch
 
-SUITES  := behaviour node text-object word-motion selection search surround
+SUITES  := $(patsubst test/hel-%-tests.el,%,$(wildcard test/hel-*-tests.el))
 SOURCES := $(wildcard hel*.el)
 ELC     := $(SOURCES:%.el=$(BUILD)/%.elc)
 
@@ -101,7 +101,7 @@ $(COMPILE_TARGETS): compile-%: $(BUILD)/%.elc
 
 # A change to any source can change the macros that another file expands,
 # so every compiled file depends on every source.
-$(BUILD)/%.elc: %.el $(SOURCES)
+$(BUILD)/%.elc: %.el $(SOURCES) test/hel-test-compile.el test/hel-test-paths.el
 	HEL_TEST_BUILD= HEL_TEST_OUTPUT=$(BUILD) $(BATCH) -l test/hel-test-compile.el $<
 
 # Dependencies

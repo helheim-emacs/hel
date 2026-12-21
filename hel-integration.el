@@ -4,7 +4,7 @@
 ;;
 ;; Author: Yuriy Artemyev <anuvyklack@gmail.com>
 ;; Maintainer: Yuriy Artemyev <anuvyklack@gmail.com>
-;; Version: 0.13.0
+;; Version: 2.0.0
 ;; Homepage: https://github.com/helheim-emacs/hel
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;
@@ -32,7 +32,7 @@
 (eval-when-compile (require 'hel-macros))
 (require 'dash)
 (require 'hel-vars)
-(require 'hel-multiple-cursors-core)
+(require 'hel-cursors)
 (require 'hel-lib)
 (require 'hel-core)
 (require 'hel-surround)
@@ -57,18 +57,18 @@ of all cursors when yanking."
     (when (listp interprogram-paste)
       ;; Use `reverse' to avoid modifying external data.
       (cl-callf reverse interprogram-paste))
-    ;; Add `interprogram-paste' to `kill-ring's of all cursors real and
-    ;; fake. This is what `current-kill' do internally, but we have to do
+    ;; Add `interprogram-paste' to `kill-ring's of all cursors main and
+    ;; secondary. This is what `current-kill' do internally, but we have to do
     ;; it ourselves, because `interprogram-paste-function' is not a pure
     ;; function — it returns something only once.
     (let ((interprogram-cut-function nil)
           (interprogram-paste-function nil))
-      ;; real cursor
+      ;; main cursor
       (if (listp interprogram-paste)
           (mapc 'kill-new interprogram-paste)
         (kill-new interprogram-paste))
-      ;; fake cursors
-      (dolist (cursor (hel-all-fake-cursors))
+      ;; secondary cursors
+      (dolist (cursor (hel-all-secondary-cursors))
         (let ((kill-ring (overlay-get cursor 'kill-ring))
               (kill-ring-yank-pointer (overlay-get cursor 'kill-ring-yank-pointer)))
           (if (listp interprogram-paste)
@@ -78,20 +78,11 @@ of all cursors when yanking."
           (overlay-put cursor 'kill-ring-yank-pointer kill-ring-yank-pointer))))))
 
 (hel-define-advice execute-kbd-macro (:around (orig-fun &rest args))
-  "`execute-kbd-macro' should never be run for fake cursors.
-The real cursor will execute the keyboard macro, resulting in new commands
-in the command loop, and the fake cursors can pick up on those instead."
-  (unless hel-executing-command-for-fake-cursor
+  "`execute-kbd-macro' should never be run for secondary cursors.
+The main cursor will execute the keyboard macro, resulting in new commands
+in the command loop, and the secondary cursors can pick up on those instead."
+  (unless hel-executing-command-for-secondary-cursor
     (apply orig-fun args)))
-
-(hel-cache-input read-char)
-(hel-cache-input read-quoted-char)
-(hel-cache-input read-string)
-(hel-cache-input read-from-kill-ring)
-(hel-cache-input read-char-from-minibuffer)
-(hel-cache-input read-char-by-name) ; is used by `insert-char'
-(hel-cache-input register-read-with-preview)
-(hel-cache-input hel-surround-read-tag)
 
 ;;; Commands that don't work with multiple-cursors
 
@@ -107,8 +98,6 @@ in the command loop, and the fake cursors can pick up on those instead."
 ;; Replace it with `just-one-space' while multiple-cursors are active.
 (hel-keymap-set hel-multiple-cursors-mode-map
   "<remap> <cycle-spacing>" #'just-one-space)
-
-;;; Advices for general commands not related to particular packages
 
 (dolist (cmd '(fill-region               ; gq
                fill-region-as-paragraph  ; gQ
@@ -196,6 +185,8 @@ in the command loop, and the fake cursors can pick up on those instead."
                      'hel-backward-WORD-start  ; B
                      'hel-forward-word-end     ; e
                      'hel-forward-WORD-end     ; E
+                     'hel-backward-word-end
+                     'hel-backward-WORD-end
                      'hel-first-non-blank      ; gh
                      'hel-end-of-line-command  ; gl
                      'hel-beginning-of-buffer  ; gg
@@ -207,7 +198,25 @@ in the command loop, and the fake cursors can pick up on those instead."
                      'hel-find-char-forward    ; f
                      'hel-find-char-backward   ; F
                      'hel-till-char-forward    ; t
-                     'hel-till-char-backward)) ; T
+                     'hel-till-char-backward   ; T
+                     'hel-select-up-backward         ; M-o, M-b
+                     'hel-select-up-forward          ; M-e
+                     'hel-expand-selection-backward
+                     'hel-expand-selection-forward
+                     'hel-select-down                ; M-i
+                     'hel-shrink-selection
+                     'hel-select-next-sibling        ; M-n
+                     'hel-select-previous-sibling    ; M-p
+                     'hel-mark-function-forward      ; ]f
+                     'hel-mark-function-backward     ; [f
+                     'hel-mark-class-forward         ; ]t
+                     'hel-mark-class-backward        ; [t
+                     'hel-mark-argument-forward      ; ]a
+                     'hel-mark-argument-backward     ; [a
+                     'hel-mark-entry-forward         ; ]e
+                     'hel-mark-entry-backward        ; [e
+                     'hel-mark-comment-forward       ; ]c
+                     'hel-mark-comment-backward))    ; [c
 
 ;;;; Elisp (emacs-lisp-mode)
 
@@ -258,9 +267,47 @@ in the command loop, and the fake cursors can pick up on those instead."
     "m a `" #'hel-mark-a-legacy-quoted
     "m a '" #'hel-mark-a-legacy-quoted))
 
+
 (hel-keymap-set emacs-lisp-compilation-mode-map
   "g"   nil
   ", r" #'emacs-lisp-compilation-recompile)
+
+;; In Normal state the cursor character stands after point, so a command
+;; that reads the sexp before point reads it before the selection end.
+
+(defun hel-at-selection-end-a (fun &rest args)
+  "Around advice: call FUN with point at the end of the selection.
+In Normal state a command that reads the text before point then reads
+the cursor character, or the selection, and what precedes it."
+  (if hel-normal-state
+      (save-excursion
+        (goto-char (cdr (hel-selection-bounds)))
+        (apply fun args))
+    (apply fun args)))
+
+;; `eval-last-sexp' and `eval-print-last-sexp'.
+(hel-advice-add 'elisp--preceding-sexp :around #'hel-at-selection-end-a)
+;; `pp-eval-last-sexp' and `pp-macroexpand-last-sexp'.
+(hel-advice-add 'pp-last-sexp :around #'hel-at-selection-end-a)
+
+;;;; show-paren-mode
+
+(defun hel--show-paren-data ()
+  "Return matching-bracket data for `show-paren-mode'.
+In Normal state, find the match only for a bracket under the cursor so
+that a bracket beside the cursor is not highlighted.  In other states,
+use the default Emacs matcher."
+  (if hel-normal-state
+      (save-excursion
+        (let ((head (hel-selection-head)))
+          ;; Emacs expects point before an opening bracket or after a closing
+          ;; bracket, rather than on the cursor char in both cases.
+          (pcase (syntax-class (syntax-after head))
+            (4 (goto-char head)
+               (show-paren--default))
+            (5 (goto-char (1+ head))
+               (show-paren--default)))))
+    (show-paren--default)))
 
 (hel-define-command hel-mark-inner-legacy-quoted ()
   :multiple-cursors t
@@ -269,12 +316,14 @@ in the command loop, and the fake cursors can pick up on those instead."
   (pcase (hel-surround-4-bounds-at-point "`" "'")
     (`(,_ ,beg ,end ,_) (hel-select (cons beg end)))))
 
+
 (hel-define-command hel-mark-a-legacy-quoted ()
   :multiple-cursors t
   :merge-selections t
   (interactive)
   (-when-let ((beg _ _ end) (hel-surround-4-bounds-at-point "`" "'"))
     (hel-select (cons beg end))))
+
 
 ;;;; Help
 
@@ -305,11 +354,11 @@ in the command loop, and the fake cursors can pick up on those instead."
 (declare-function comint-after-pmark-p "comint")
 
 (defun hel-comint--goto-process-mark ()
-  "Move point to the beginning of writable input start."
+  "Leave a bare cursor at the start of the input, the process mark."
   (-> (current-buffer)
       (get-buffer-process)
       (process-mark)
-      (goto-char)))
+      (hel-set-cursor)))
 
 ;; i
 (hel-define-command hel-comint-insert ()
@@ -318,7 +367,6 @@ in the command loop, and the fake cursors can pick up on those instead."
   (interactive)
   (unless (comint-after-pmark-p)
     (hel-disable-multiple-cursors-mode)
-    (deactivate-mark)
     (hel-comint--goto-process-mark))
   (hel-insert))
 
@@ -329,31 +377,32 @@ in the command loop, and the fake cursors can pick up on those instead."
   (interactive)
   (unless (comint-after-pmark-p)
     (hel-disable-multiple-cursors-mode)
-    (deactivate-mark)
     (hel-comint--goto-process-mark))
   (hel-append))
 
 ;; I
-(hel-define-command hel-comint-insert-line ()
-  "Go to beginning of writable input and switch to Insert state."
+(hel-define-command hel-comint-insert-line (&optional extend)
+  "Go to beginning of writable input and switch to Insert state.
+When EXTEND is non-nil, keep the selection's anchor, so moving to the
+beginning of input extends the selection."
   :multiple-cursors nil
-  (interactive)
+  (interactive (list hel-extend-selection))
   (unless (comint-after-pmark-p)
     (hel-disable-multiple-cursors-mode)
-    (deactivate-mark)
     (hel-comint--goto-process-mark))
-  (hel-insert-line))
+  (hel-insert-line extend))
 
 ;; A
-(hel-define-command hel-comint-append-line ()
-  "Go to end of input line and switch to Insert state."
+(hel-define-command hel-comint-append-line (&optional extend)
+  "Go to end of input line and switch to Insert state.
+When EXTEND is non-nil, keep the selection's anchor, so moving to the
+end of input extends the selection."
   :multiple-cursors nil
-  (interactive)
+  (interactive (list hel-extend-selection))
   (unless (comint-after-pmark-p)
     (hel-disable-multiple-cursors-mode)
-    (deactivate-mark)
     (hel-comint--goto-process-mark))
-  (hel-append-line))
+  (hel-append-line extend))
 
 ;; c
 (hel-define-command hel-comint-change ()
@@ -364,7 +413,6 @@ If cursor is in read-only area, jump to prompt instead of deleting."
   (if (comint-after-pmark-p)
       (hel-change)
     (hel-disable-multiple-cursors-mode)
-    (deactivate-mark)
     (hel-comint--goto-process-mark)
     (hel-insert-state 1)))
 
@@ -403,14 +451,12 @@ If cursor is in read-only area, jump to prompt instead of deleting."
 
     (hel-set-single-cursor-command 'grep-edit-save-changes)
     (hel-advice-add 'grep-edit-save-changes :before #'hel-deactivate-mark-a)
-    (hel-advice-add 'grep-edit-save-changes :before #'hel-disable-multiple-cursors-mode)
     (hel-advice-add 'grep-edit-save-changes :after #'hel-switch-to-initial-state)))
 
 ;;;; wgrep
 
 (hel-advice-add 'wgrep-change-to-wgrep-mode :after #'hel-switch-to-initial-state)
 (hel-advice-add 'wgrep-to-original-mode :before #'hel-deactivate-mark-a)
-(hel-advice-add 'wgrep-to-original-mode :before #'hel-disable-multiple-cursors-mode)
 (hel-advice-add 'wgrep-to-original-mode :after  #'hel-switch-to-initial-state)
 
 ;;;; occur-mode
@@ -453,7 +499,6 @@ If cursor is in read-only area, jump to prompt instead of deleting."
   (hel-set-single-cursor-command 'wdired-exit)
 
   (hel-advice-add 'wdired-change-to-dired-mode :before #'hel-deactivate-mark-a)
-  (hel-advice-add 'wdired-change-to-dired-mode :before #'hel-disable-multiple-cursors-mode)
 
   (hel-advice-add 'wdired-next-line     :before #'hel-deactivate-mark-a)
   (hel-advice-add 'wdired-previous-line :before #'hel-deactivate-mark-a))
@@ -461,10 +506,10 @@ If cursor is in read-only area, jump to prompt instead of deleting."
 (hel-define-command helheim-wdired-exit ()
   :multiple-cursors t
   (interactive)
-  (cond (hel-extending-selection
+  (cond (hel-extend-selection
          (hel-extend-selection -1))
-        ((use-region-p)
-         (deactivate-mark))
+        ((not (hel-bare-cursor-p))
+         (hel-collapse-selection))
         (t
          (wdired-exit))))
 
@@ -593,7 +638,7 @@ If cursor is in read-only area, jump to prompt instead of deleting."
   "("   #'hel-mark-sentence-backward)
 
 (hel-keymap-set text-mode-map :state 'insert
-  "C-w" #'hel-delete-backward-word)
+  "C-w" #'hel-delete-backward-word)   ; AUCTeX
 
 ;;;; conf-mode
 
@@ -679,7 +724,6 @@ field widgets (like `Custom-mode' or `notmuch-hello-mode')."
          (when (eq hel-state 'emacs)
            (hel-normal-state)))
         ((not (eq hel-state 'emacs))
-         (when hel-multiple-cursors-mode (hel-multiple-cursors-mode -1))
          (hel-emacs-state))))
 
 (with-eval-after-load 'wid-edit
@@ -743,7 +787,7 @@ field widgets (like `Custom-mode' or `notmuch-hello-mode')."
 
 ;;;; consult
 
-(hel-cache-input consult--read)
+(hel-remember-reader-results consult--read)
 
 (hel-set-multiple-cursors-command 'consult-yank-pop)
 
@@ -788,21 +832,21 @@ field widgets (like `Custom-mode' or `notmuch-hello-mode')."
 (hel-advice-add 'embark-dwim :around 'hel-embark-act-a)
 
 (defvar hel--embark-action nil
-  "Embark action chosen for the real cursor.")
+  "Embark action chosen for the main cursor.")
 
 (hel-define-advice embark--act (:before (action &rest _))
-  "Remember the Embark ACTION chosen for the real cursor."
-  (unless hel-executing-command-for-fake-cursor
+  "Remember the Embark ACTION chosen for the main cursor."
+  (unless hel-executing-command-for-secondary-cursor
     (setq hel--embark-action action)))
 
 (defun hel-embark-act-a (orig-fun &rest args)
   "Around advice for `embark-act'/`embark-dwim' fanning them out to all cursors.
-For the real cursor, forget any previously recorded action and run
+For the main cursor, forget any previously recorded action and run
 ORIG-FUN normally (which records the chosen action, see the advice on
-`embark--act').  When Hel replays the command for a fake cursor, skip
+`embark--act').  When Hel replays the command for a secondary cursor, skip
 the prompter: recompute the target at that cursor's point and run the
 recorded action on it, suppressing confirmations and restarts."
-  (if hel-executing-command-for-fake-cursor
+  (if hel-executing-command-for-secondary-cursor
       (when hel--embark-action
         (when-let* ((targets (embark--targets)))
           (cl-letf (((symbol-function 'embark--restart) #'ignore)

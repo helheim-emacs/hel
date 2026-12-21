@@ -113,7 +113,7 @@ MODE: (:mode MODE INPUT KEYS EXPECTED...)."
   "A text buffer starts in Normal state with one cursor and no selection."
   (hel-test-with 'text-mode "foo|"
     (should (eq (hel-test-state) 'normal))
-    (should (equal (hel-test-fake-cursors) nil))
+    (should (equal (hel-test-secondary-cursors) nil))
     (should-not (use-region-p))))
 
 (ert-deftest hel-behaviour-environment-prompt-is-reported ()
@@ -131,8 +131,8 @@ MODE: (:mode MODE INPUT KEYS EXPECTED...)."
   ("|foobar" "3l" "foo|bar")
   ("foobar|" "3h" "foo|bar")
   ;; A character motion drops the selection.
-  ("^foo| bar" "l" "foo |bar")
-  ("^foo| bar" "h" "fo|o bar")
+  ("^foo| bar" "l" "foo| bar")
+  ("^foo| bar" "h" "f|oo bar")
   ;; Point crosses the end of a line.
   ("foo|\nbar" "l" "foo\n|bar")
   ("foo\n|bar" "h" "foo|\nbar")
@@ -151,13 +151,218 @@ MODE: (:mode MODE INPUT KEYS EXPECTED...)."
   ("abcde|f\nab\nabcdef" "jj" "abcdef\nab\nabcde|f")
   ("abcde|f\nab\nabcdef" "j" "abcdef\nab|\nabcdef")
   ;; A line motion drops the selection.
-  ("^abc|\ndef" "j" "abc\ndef|")
+  ("^abc|\ndef" "j" "abc\nde|f")
   ;; After `gl' point sticks to the ends of lines.
   ("a|b\nabcd\nabc" "glj" "ab\nabcd|\nabc")
   ("a|b\nabcd\nabc" "gljj" "ab\nabcd\nabc|")
   ;; There is no line to go to.
-  ("abc\nde|f" "j" "abc\ndef|" :error "End of buffer")
-  ("a|bc\ndef" "k" "|abc\ndef" :error "Beginning of buffer"))
+  ("abc\nde|f" "j" "abc\ndef|" :error "End of buffer"))
+
+(ert-deftest hel-behaviour-motion-line-first-line-logical ()
+  (let ((line-move-visual nil))
+    (hel-test--check-row 'text-mode "a|bc\ndef" "k" "|abc\ndef"
+                         :error "Beginning of buffer")))
+
+(ert-deftest hel-behaviour-motion-line-first-line-visual ()
+  (skip-unless (not noninteractive))
+  (let ((line-move-visual t))
+    (hel-test--check-row 'text-mode "a|bc\ndef" "k" "a|bc\ndef"
+                         :error "Beginning of buffer")))
+
+(hel-test-table motion-line-sticky-end
+  ("ab\nabcd\na|bc" "glk" "ab\nabcd|\nabc")
+  ("ab\nabcd\na|bc" "glkk" "ab|\nabcd\nabc")
+  ("a|b\n\nabcdef" "gljj" "ab\n\nabcdef|")
+  ("abcdef\n\na|b" "glkk" "abcdef|\n\nab")
+  ;; A horizontal motion ends the sticky end-of-line sequence.
+  ("a|b\nabcdef" "glhj" "ab\n|abcdef"))
+
+;;; The cursor character
+
+;; Without an active region, a command acts on the cursor character: one
+;; character next to point.  A marked text shows only point, so these tests
+;; also read the cursor character with `hel-test-cursor-chars'.
+
+(defun hel-test-expect-chars (keys expected chars)
+  "Press KEYS, then check the buffer against EXPECTED and the selections.
+CHARS is the value that `hel-test-cursor-chars' must return."
+  (hel-test-expect keys expected)
+  (should (equal (hel-test-cursor-chars) chars)))
+
+(ert-deftest hel-behaviour-cursor-char-steady-motion ()
+  "`h' and `l' move the cursor character by one, and point stays before it."
+  (hel-test-with 'text-mode "|abcde"
+    (hel-test-expect-chars "l" "a|bcde" '(("b" nil)))
+    (hel-test-expect-chars "l" "ab|cde" '(("c" nil))))
+  (hel-test-with 'text-mode "abc|de"
+    (hel-test-expect-chars "h" "ab|cde" '(("c" nil)))
+    (hel-test-expect-chars "h" "a|bcde" '(("b" nil)))
+    (hel-test-expect-chars "h" "|abcde" '(("a" nil)))))
+
+(ert-deftest hel-behaviour-cursor-char-reversal ()
+  "On a reversal the cursor character and point move together."
+  (hel-test-with 'text-mode "|abcde"
+    (hel-test-expect-chars "ll" "ab|cde" '(("c" nil)))
+    (hel-test-expect-chars "h" "a|bcde" '(("b" nil)))
+    (hel-test-expect-chars "l" "ab|cde" '(("c" nil)))))
+
+(ert-deftest hel-behaviour-cursor-char-count ()
+  "A count moves the cursor character COUNT characters."
+  (hel-test-with 'text-mode "abc|def"
+    (hel-test-expect-chars "3h" "|abcdef" '(("a" nil))))
+  (hel-test-with 'text-mode "abc|def"
+    (hel-test-expect-chars "h" "ab|cdef" '(("c" nil)))
+    (hel-test-expect-chars "3l" "abcde|f" '(("f" nil)))))
+
+(ert-deftest hel-behaviour-cursor-char-line-boundary ()
+  "A cursor character on a newline has point before it, on its line."
+  (hel-test-with 'text-mode "xyz\n|abc"
+    (hel-test-expect-chars "h" "xyz|\nabc" '(("\n" nil)))
+    (hel-test-expect-chars "h" "xy|z\nabc" '(("z" nil)))
+    (hel-test-expect-chars "l" "xyz|\nabc" '(("\n" nil)))
+    (hel-test-expect-chars "l" "xyz\n|abc" '(("a" nil)))))
+
+(ert-deftest hel-behaviour-cursor-char-buffer-ends ()
+  "A step past the last character leaves point at the end of the buffer,
+where the cursor character is empty.  No step goes further."
+  (hel-test-with 'text-mode "ab|c"
+    (hel-test-expect-chars "l" "abc|" '(("" nil)))
+    (should (equal (hel-test-press "l") "End of buffer"))
+    (should (equal (hel-test-cursor-chars) '(("" nil))))
+    (hel-test-expect-chars "h" "ab|c" '(("c" nil))))
+  (hel-test-with 'text-mode "a|bc"
+    (hel-test-expect-chars "h" "|abc" '(("a" nil)))
+    (should (equal (hel-test-press "h") "Beginning of buffer"))
+    (should (equal (hel-test-cursor-chars) '(("a" nil))))))
+
+(ert-deftest hel-behaviour-cursor-char-for-each-cursor ()
+  "Each cursor moves its own cursor character."
+  (hel-test-with 'text-mode "ab|cd\nefgh\nijkl"
+    (hel-test-expect-chars "Ch" "a¦bcd\ne|fgh\nijkl" '(("b" nil) ("f" nil)))
+    (hel-test-expect-chars "j" "abcd\ne¦fgh\ni|jkl" '(("f" nil) ("j" nil)))
+    (hel-test-expect-chars "l" "abcd\nef¦gh\nij|kl" '(("g" nil) ("k" nil)))))
+
+;; Point stands before the cursor character, so a vertical motion keeps the
+;; column of the character, and the character comes back to its column on
+;; the next line that is long enough.
+
+(ert-deftest hel-behaviour-cursor-char-j-over-a-short-line ()
+  (hel-test-with 'text-mode "ab|cd\nx\nefgh"
+    (hel-test-expect-chars "j" "abcd\nx|\nefgh" '(("\n" nil)))
+    (hel-test-expect-chars "j" "abcd\nx\nef|gh" '(("g" nil))))
+  (hel-test-with 'text-mode "abc|d\nx\nefgh"
+    (hel-test-expect-chars "j" "abcd\nx|\nefgh" '(("\n" nil)))
+    (hel-test-expect-chars "j" "abcd\nx\nefg|h" '(("h" nil)))))
+
+(ert-deftest hel-behaviour-cursor-char-k-over-a-short-line ()
+  (hel-test-with 'text-mode "abcd\nx\nef|gh"
+    (hel-test-expect-chars "kk" "ab|cd\nx\nefgh" '(("c" nil))))
+  (hel-test-with 'text-mode "abcd\nx\nefg|h"
+    (hel-test-expect-chars "hkk" "ab|cd\nx\nefgh" '(("c" nil)))))
+
+(ert-deftest hel-behaviour-cursor-char-j-over-an-empty-line ()
+  "An empty line shows its newline, and the column passes over it."
+  (hel-test-with 'text-mode "ab|cd\n\nefgh"
+    (hel-test-expect-chars "j" "abcd\n|\nefgh" '(("\n" nil)))
+    (hel-test-expect-chars "j" "abcd\n\nef|gh" '(("g" nil))))
+  (hel-test-with 'text-mode "abc|d\n\nefgh"
+    (hel-test-expect-chars "j" "abcd\n|\nefgh" '(("\n" nil)))
+    (hel-test-expect-chars "j" "abcd\n\nefg|h" '(("h" nil)))))
+
+(ert-deftest hel-behaviour-cursor-char-k-over-an-empty-line ()
+  (hel-test-with 'text-mode "abcd\n\nef|gh"
+    (hel-test-expect-chars "kk" "ab|cd\n\nefgh" '(("c" nil))))
+  (hel-test-with 'text-mode "abcd\n\nefg|h"
+    (hel-test-expect-chars "hk" "abcd\n|\nefgh" '(("\n" nil)))
+    (hel-test-expect-chars "k" "ab|cd\n\nefgh" '(("c" nil)))))
+
+(ert-deftest hel-behaviour-cursor-char-j-collapses-a-selection ()
+  "A vertical motion first collapses a selection onto its head character."
+  (hel-test-with 'text-mode "^ab|cd\nefgh"
+    (hel-test-expect-chars "j" "abcd\ne|fgh" '(("f" nil))))
+  (hel-test-with 'text-mode "a|bc^d\nefgh"
+    (hel-test-expect-chars "j" "abcd\ne|fgh" '(("f" nil)))))
+
+(ert-deftest hel-behaviour-cursor-char-collapse ()
+  "`;' leaves the cursor character on the character at the head of the
+selection."
+  (hel-test-with 'text-mode "^foo| bar"
+    (hel-test-expect-chars ";" "fo|o bar" '(("o" nil))))
+  (hel-test-with 'text-mode "|foo^ bar"
+    (hel-test-expect-chars ";" "|foo bar" '(("f" nil)))))
+
+(ert-deftest hel-behaviour-cursor-char-match-bracket ()
+  "`mm' moves the cursor character to the matching bracket.  From
+inside a pair it goes to the closing bracket."
+  (hel-test-with 'text-mode "|(count)"
+    (hel-test-expect-chars "mm" "(count|)" '((")" nil)))
+    (hel-test-expect-chars "mm" "|(count)" '(("(" nil))))
+  (hel-test-with 'text-mode "(co|unt)"
+    (hel-test-expect-chars "mm" "(count|)" '((")" nil))))
+  (hel-test-with 'text-mode "(a (b) |c)"
+    (hel-test-expect-chars "mm" "(a (b) c|)" '((")" nil))))
+  (hel-test-with 'text-mode "|foo"
+    (hel-test-expect-chars "mm" "|foo" '(("f" nil))))
+  ;; An active region starts from its head character.
+  (hel-test-with 'text-mode "^foo (bar)|"
+    (hel-test-expect-chars "mm" "foo |(bar)" '(("(" nil)))))
+
+(ert-deftest hel-behaviour-extend-match-bracket ()
+  "When extending, `mm' moves the head character and keeps the anchor."
+  (hel-test-with 'text-mode "|(count)"
+    (hel-test-expect "vmm" "^(count)|"))
+  (hel-test-with 'text-mode "(count|)"
+    (hel-test-expect "vmm" "|(count)^")))
+
+(ert-deftest hel-behaviour-cursor-char-after-insert ()
+  "Insert keeps the selected text; append extends it through the typed text."
+  (hel-test-with 'text-mode "fo|o"
+    (hel-test-expect-chars "ix<escape>" "fox|o" '(("o" nil))))
+  (hel-test-with 'text-mode "fo|o bar"
+    (hel-test-expect-chars "ax<escape>" "fo^ox| bar" '(("ox" 1))))
+  (hel-test-with 'text-mode "|foo\nbar"
+    (hel-test-expect-chars "Ax<escape>" "foo|x\nbar" '(("x" nil))))
+  (hel-test-with 'text-mode "fo|o\nbar"
+    (hel-test-expect-chars "ox<escape>" "foo\n|x\nbar" '(("x" nil))))
+  (hel-test-with 'text-mode "foo|"
+    (hel-test-expect-chars "ax<escape>" "foo|x" '(("x" nil))))
+  (hel-test-with 'text-mode "foo|\nbar"
+    (hel-test-expect-chars "ax<escape>" "foo^x\n|bar" '(("x\n" 1))))
+  (hel-test-with 'text-mode "fo|o\nbar"
+    (hel-test-expect "vlax<escape>" "fo^ox\n|bar"))
+  (hel-test-with 'text-mode "fo|o"
+    (hel-test-expect-chars "ixyz<escape>" "foxyz|o" '(("o" nil))))
+  (hel-test-with 'text-mode "foo\n|bar"
+    (hel-test-expect-chars "i<escape>" "foo\n|bar" '(("b" nil)))))
+
+(ert-deftest hel-behaviour-cursor-char-after-insert-continues ()
+  "Repeated insertion precedes the selection; repeated append extends it."
+  (hel-test-with 'text-mode "|abc"
+    (hel-test-expect "ix<escape>iy<escape>" "xy|abc"))
+  (hel-test-with 'text-mode "|abc"
+    (hel-test-expect "ax<escape>ay<escape>" "^axy|bc")))
+
+(ert-deftest hel-behaviour-cursor-char-after-empty-insert ()
+  "Leaving Insert state with nothing typed restores the cursor character."
+  (pcase-dolist (`(,input ,motion ,key)
+                 '(("fo|o" "" "i") ("fo|o" "" "a")
+                   ("f|oo" "h" "i") ("f|oo" "h" "a")
+                   ("foo|\nbar" "" "i") ("foo|\nbar" "" "a")
+                   ("|foo" "" "i") ("|foo" "" "a")
+                   ("foo|" "" "i") ("foo|" "" "a")))
+    (hel-test-with 'text-mode input
+      (hel-test-press motion)
+      (let ((before (hel-selection-bounds)))
+        (hel-test-press (concat key "<escape>"))
+        (should (equal (list input motion key (hel-selection-bounds))
+                       (list input motion key before)))))))
+
+(ert-deftest hel-behaviour-cursor-char-after-insert-for-each-cursor ()
+  (hel-test-with 'text-mode "fo|o\nbar"
+    (hel-test-expect-chars "Cix<escape>" "fox¦o\nbax|r" '(("o" nil) ("r" nil))))
+  (hel-test-with 'text-mode "fo|o\nbar"
+    (hel-test-expect-chars "Cax<escape>" "fo¬ox¦\nba^rx|"
+                           '(("ox" 1) ("rx" 1)))))
 
 ;;; Motions: words
 
@@ -252,8 +457,24 @@ MODE: (:mode MODE INPUT KEYS EXPECTED...)."
   ;; The search crosses lines.
   ("|foo\nbar" "f r" "^foo\nbar|")
   ("foo\nbar|" "F f" "|foo\nbar^")
-  ;; A new motion starts a new selection.
-  ("^foo| bar" "f a" "foo^ ba|r")
+  ;; A new motion starts a new selection from the head character, and the
+  ;; search starts after it.
+  ("^foo| bar" "f a" "fo^o ba|r")
+  ("|foo^ bar" "f a" "^foo ba|r")
+  ("|aoo^ bar" "f a" "^aoo ba|r")
+  ("|foo^ bar" "f f" "|foo^ bar")
+  ;; From a bare cursor the search starts after the cursor character, and
+  ;; the selection takes it in, as in Helix.  So `t' does not stop before
+  ;; the character right after the cursor.
+  ("|aab" "f a" "^aa|b")
+  ("aa|b" "F a" "a|ab^")
+  ("|a*b" "t *" "|a*b")
+  ;; A selection of one character works as a bare cursor, in both
+  ;; directions.
+  ("^a|ab" "f a" "^aa|b")
+  ("|a^ab" "f a" "^aa|b")
+  ("aa^b|" "F a" "a|ab^")
+  ("aa|b^" "F a" "a|ab^")
   ;; No target: nothing is selected.
   ("|foo" "f z" "|foo")
   ("foo|" "F z" "foo|")
@@ -262,15 +483,15 @@ MODE: (:mode MODE INPUT KEYS EXPECTED...)."
   ("|xbxB" "f B" "^xbxB|")
   ;; Special characters are literal.
   ("|a.b" "f ." "^a.|b")
-  ("|a*b" "t *" "^a|*b")
+  ("|ab*c" "t *" "^ab|*c")
   ("|foo\nbar" "f RET" "^foo\n|bar")
   ;; `n' and `N' repeat the motion while the hints are active, and the
   ;; selection keeps its start.
-  ("|a b a b a" "f a f a" "a^ b a| b a")
+  ("|a b a b a" "f a f a" "a b ^a b a|")
   ("|xa b a b a" "f a n" "^xa b a| b a")
   ("|xa b a b a" "f a n n" "^xa b a b a|")
   ("|xa b a b a" "f a n N" "^xa| b a b a")
-  ("|xa b a b ax" "t a n" "^xa b |a b ax")
+  ("|xa b a b ax" "t a n" "^xa b a b |ax")
   ("xa b a b ax|" "F a n" "xa b |a b ax^")
   ("xa b a b ax|" "T a n" "xa b a| b ax^")
   ;; `v' extends the selection with a find motion.
@@ -359,11 +580,11 @@ MODE: (:mode MODE INPUT KEYS EXPECTED...)."
 ;; functions in programming modes.
 (hel-test-table motion-paren
   ("|One two.  Three four.  Five." ")" "^One two.|  Three four.  Five.")
-  ("One two.  Three |four.  Five." "(" "One two.  |Three ^four.  Five.")
+  ("One two.  Three |four.  Five." "(" "One two.  |Three f^our.  Five.")
   (:mode emacs-lisp-mode "(defun a ()\n  |1)\n\n(defun b ()\n  2)\n"
          ")" "(defun a ()\n  ^1)\n|\n(defun b ()\n  2)\n")
   (:mode emacs-lisp-mode "(defun a ()\n  1)\n\n(defun b ()\n  |2)\n"
-         "(" "(defun a ()\n  1)\n\n|(defun b ()\n  ^2)\n")
+         "(" "(defun a ()\n  1)\n\n|(defun b ()\n  2^)\n")
   (:mode c-mode "int a(void)\n{\n  |return 1;\n}\n"
          ")" "int a(void)\n{\n  ^return 1;\n}\n|")
   (:mode python-mode "def a():\n    |return 1\n"
@@ -382,7 +603,9 @@ MODE: (:mode MODE INPUT KEYS EXPECTED...)."
   ("foo-a bar-b baz|" "gBs" "foo-a ^bar-b| baz")
   ("|a\nb\nc\nd" "gja" "a\n|b\nc\nd")
   ("|a\nb\nc\nd" "gjs" "a\nb\n|c\nd")
-  ("a\nb\nc\n|d" "gka" "a\nb\n|c\nd"))
+  ("a\nb\nc\n|d" "gka" "a\nb\n|c\nd")
+  ;; The cursor keeps the column of the head character of a selection.
+  ("^ab|\ncd\nef" "gja" "ab\nc|d\nef"))
 
 ;;; The minibuffer
 
@@ -390,7 +613,7 @@ MODE: (:mode MODE INPUT KEYS EXPECTED...)."
   ;; `:' runs a command by name, for all cursors too.
   ("|foo" ":forward-char RET" "f|oo")
   ;; In the minibuffer `Esc' goes to Normal state, and Hel keys edit the input.
-  ("|foo bar foo" "/fooo<escape>dRET" "^foo| bar foo")
+  ("|foo bar foo" "/fooo<escape>hdRET" "^foo| bar foo")
   ;; The second `Esc' cancels the search.
   ("|foo bar" "/bar<escape><escape>" "|foo bar"))
 
@@ -421,6 +644,15 @@ MODE: (:mode MODE INPUT KEYS EXPECTED...)."
    (hel-test-expect "/more RET" "* a\nbody\n^more|\n* b\nbody b\n")
    (should-not (invisible-p (+ (point-min) 8)))))
 
+(ert-deftest hel-behaviour-fold-split-lines-on-newlines ()
+  "`M-s' splits a closed section on its newlines too."
+  (hel-test-with 'text-mode "^* a\nbody\n* b|\n"
+    (outline-minor-mode 1)
+    (save-excursion
+      (goto-char (point-min))
+      (outline-hide-subtree))
+    (hel-test-expect "M-s" "¬* a¦\n¬body¦\n^* b|\n")))
+
 (ert-deftest hel-behaviour-fold-next-opens-the-fold ()
   "`n' to a match in a closed section opens the section."
   (hel-test-with 'text-mode "^more|\n* a\nbody\nmore\n* b\n"
@@ -439,10 +671,14 @@ MODE: (:mode MODE INPUT KEYS EXPECTED...)."
   ;; `v' makes motions extend the selection.
   ("|foo bar baz" "vw" "^foo |bar baz")
   ("|foo bar baz" "vww" "^foo bar |baz")
-  ("|foo bar" "vll" "^fo|o bar")
+  ("|foo bar" "vll" "^foo| bar")
   ("foo bar|" "vb" "foo |bar^")
   ("foo bar|" "vbb" "|foo bar^")
-  ("|a\nb\nc" "vj" "^a\n|b\nc")
+  ("|a\nb\nc" "vj" "^a\nb|\nc")
+  ("|a\nb\nc\nd" "v3j" "^a\nb\nc\nd|")
+  ;; The cursor keeps its column.
+  ("ab|c\nabc" "vj" "ab^c\nabc|")
+  ("abc\nab|c" "vk" "ab|c\nabc^")
   ;; A second `v' stops extending and keeps the selection.
   ("|foo bar baz" "vwvw" "foo ^bar |baz")
   ("|foobar" "vllvl" "foo|bar")
@@ -450,31 +686,90 @@ MODE: (:mode MODE INPUT KEYS EXPECTED...)."
   ("^foo| bar" "vl" "^foo |bar")
   ("|foo bar^" "vl" "f|oo bar^")
   ;; Motions shrink the selection when they go toward its other end.
-  ("|foobar" "vlllh" "^fo|obar"))
+  ("|foobar" "vlllh" "^foo|bar"))
+
+;; `v' activates the selection at once: at a bare point, the cursor
+;; character becomes a selection of one character.
+(hel-test-table select-extend-cursor-char
+  ("ab|cd" "v" "ab|cd")
+  ("abc|d" "hv" "ab|cd")
+  ;; `h' and `l' move the head character, and the anchor character, where
+  ;; the cursor character was, stays in the selection.
+  ("ab|cd" "vh" "a|bc^d")
+  ("ab|cd" "vl" "ab^cd|")
+  ("abc|d" "hvh" "a|bc^d")
+  ("abc|d" "hvl" "ab^cd|")
+  ;; The head steps onto the anchor character, and past it.
+  ("a|bcd" "vh" "|ab^cd")
+  ("a|bcd" "vhl" "a|bcd")
+  ("a|bcd" "vhll" "a^bc|d")
+  ;; A selection of one character keeps its character under a word motion,
+  ;; on either side of the bar.
+  ("a|bc def" "vw" "a^bc |def")
+  ("a|bc def" "vb" "|ab^c def")
+  ("ab|c def" "hvw" "a^bc |def")
+  ("ab|c def" "hvb" "|ab^c def")
+  ("  abc|d" "hvgs" "  |abc^d")
+  ;; The motion starts past that character, so a first `w' on a word of one
+  ;; character takes the next word, and does not only turn the selection.
+  ("|-if-let" "vw" "^-if|-let")
+  ("foo|-bar" "vlhb" "|foo-^bar")
+  ;; A motion does not stop on the anchor, where the selection would be
+  ;; empty, so `b' gives back what `w' took across the anchor.
+  ("|Lorem ^ipsum dolor sit" "vw" "Lorem ^ipsum |dolor sit")
+  ("|Lorem ^ipsum dolor sit" "vwb" "|Lorem ^ipsum dolor sit")
+  ("Lorem ^ipsum |dolor sit" "vb" "|Lorem ^ipsum dolor sit")
+  ("Lorem ^ipsum |dolor sit" "vbw" "Lorem ^ipsum |dolor sit"))
+
+(ert-deftest hel-behaviour-select-extend-after-deactivation ()
+  "An edit outside Hel deactivates the region.  The next motion extends the
+cursor character, so extending goes on."
+  (hel-test-with 'text-mode "|foo bar baz"
+    (local-set-key (kbd "C-c x")
+                   (lambda ()
+                     (interactive)
+                     (save-excursion
+                       (goto-char (point-max))
+                       (insert "!"))))
+    (hel-test-expect "vw" "^foo |bar baz")
+    (hel-test-press! "C-c x")
+    (should hel-extend-selection)
+    (should-not (region-active-p))
+    (hel-test-expect "w" "foo ^bar |baz!")
+    (hel-test-press! "C-c x")
+    (should-not (region-active-p))
+    (hel-test-expect "l" "foo bar ^ba|z!!")))
 
 (hel-test-table select-escape
-  ("^foo| bar" "<escape>" "foo| bar")
+  ("^foo| bar" "<escape>" "fo|o bar")
   ("|foo bar" "<escape>" "|foo bar")
   ;; The first `Esc' stops extending and keeps the selection, the second one
-  ;; drops the selection.
-  ("|foo bar" "vll<escape>" "^fo|o bar")
+  ;; collapses the selection onto its head character, as `;' does.
+  ("|foo bar" "vll<escape>" "^foo| bar")
   ("|foo bar" "vll<escape><escape>" "fo|o bar")
-  ("|foo bar baz" "vll<escape>w" "fo^o |bar baz"))
+  ;; `w' starts at the head character of the selection.
+  ("|foo bar baz" "vl<escape>w" "f^oo |bar baz"))
 
 (hel-test-table select-collapse
-  ("^foo| bar" ";" "foo| bar")
+  ("^foo| bar" ";" "fo|o bar")
   ("|foo^ bar" ";" "|foo bar")
   ("foo| bar" ";" "foo| bar")
+  ;; A region of one character is a bare cursor already.
+  ("f^o|o bar" ";" "f|oo bar")
+  ("f|o^o bar" ";" "f|oo bar")
   ;; With `v' the selection collapses and motions still extend.
-  ("|foo bar baz" "vw;" "foo |bar baz")
-  ("|foo bar baz" "vw;w" "foo ^bar |baz"))
+  ("|foo bar baz" "vw;" "foo| bar baz")
+  ("|foo bar baz" "vw;w" "foo^ bar |baz"))
 
 (hel-test-table select-exchange
   ("^foo| bar" "M-;" "|foo^ bar")
   ("|foo^ bar" "M-;" "^foo| bar")
   ("^foo| bar" "C-;" "|foo^ bar")
   ("^foo| bar" "g;" "|foo^ bar")
-  ("foo| bar" "g;" "foo| bar")
+  ;; A bare cursor has no other end, also as a region of one character.
+  ("fo|o bar" "M-;" "fo|o bar")
+  ("f^o|o bar" "M-;" "f|oo bar")
+  ("f|o^o bar" "M-;" "f|oo bar")
   ;; The side of the cursor decides which end of the selection `v' moves.
   ("^foo bar| baz" "M-;vl" "f|oo bar^ baz"))
 
@@ -486,8 +781,11 @@ MODE: (:mode MODE INPUT KEYS EXPECTED...)."
   ("fo|o\nbar\nbaz\n" "xxx" "^foo\nbar\nbaz\n|")
   ;; `x' on the last line selects up to the end of the buffer.
   ("foo\nb|ar\n" "x" "foo\n|bar\n^")
-  ;; A last line without a newline gets one.
+  ;; A last line without a newline gets one, also when `x' reaches it
+  ;; from the line above, and when `%' selects every line.
   ("foo\nb|ar" "x" "foo\n|bar\n^")
+  ("fo|o\nbar" "xx" "^foo\nbar\n|")
+  ("fo|o\nbar" "%" "|foo\nbar\n^")
   ;; A count selects that many lines.
   ("|a\nb\nc\nd\n" "2x" "^a\nb\n|c\nd\n")
   ("|a\nb\nc\nd\n" "3x" "^a\nb\nc\n|d\n")
@@ -515,17 +813,34 @@ MODE: (:mode MODE INPUT KEYS EXPECTED...)."
   ("^  foo  |bar" "_" "  ^foo|  bar")
   ("|  foo  ^bar" "_" "  |foo^  bar")
   ("^\n foo \n|x" "_" "\n ^foo| \nx")
-  ("foo| bar" "_" "foo| bar"))
+  ("foo| bar" "_" "foo| bar")
+  ;; A blank under a bare cursor stays, also as a region of one character.
+  ("foo^ |bar" "_" "foo| bar")
+  ;; A selection of whitespace only stays, also between blanks.
+  ("a ^  | b" "_" "a ^  | b")
+  ;; The line selection of an empty line stays.
+  ("a\n|\n^b" "_" "a\n|\n^b"))
 
 ;;; Editing: cut, delete, change
 
 (hel-test-table edit-cut
   ("^foo| bar" "d" "| bar" :kill "foo")
   ("|foo^ bar" "d" "| bar" :kill "foo")
-  ;; Without a selection `d' deletes before point and keeps the kill ring.
-  ("foo| bar" "d" "fo| bar" :yank "kept" :kill "kept")
-  ("foo| bar" "2d" "f| bar" :yank "kept" :kill "kept")
-  ("|foo" "d" "|foo" :error "Beginning of buffer")
+  ;; The cursor stays in place, on the character after the deleted text.
+  ("x ^foo| bar" "d" "x | bar" :kill "foo")
+  ("a\nb|ar\nc\n" "xd" "a\n|c\n" :kill "bar\n")
+  ;; One character, such as a bare cursor, stays out of the kill ring.
+  ("foo| bar" "d" "foo|bar" :yank "kept" :kill "kept")
+  ("foo| bar" "hd" "fo| bar" :yank "kept" :kill "kept")
+  ("^f|oo" "d" "|oo" :yank "kept" :kill "kept")
+  ("ab|cd" "dd" "ab|" :yank "kept" :kill "kept")
+  ("|foo" "d" "|oo" :yank "kept" :kill "kept")
+  ;; A newline under the cursor joins the lines.
+  ("foo|\nbar" "d" "foo|bar" :yank "kept" :kill "kept")
+  ;; At the end of the buffer there is nothing to kill.
+  ("foo|" "d" "foo|" :yank "kept" :kill "kept")
+  ;; An empty region made by `C-SPC' is no selection.
+  ("fo|o bar" "C-SPC d" "fo| bar" :yank "kept" :kill "kept")
   ;; Linewise.
   ("fo|o\nbar\n" "xd" "|bar\n" :kill "foo\n")
   ("|a\nb\nc\n" "xxd" "|c\n" :kill "a\nb\n"))
@@ -533,10 +848,18 @@ MODE: (:mode MODE INPUT KEYS EXPECTED...)."
 (hel-test-table edit-delete
   ("^foo| bar" "D" "| bar" :yank "kept" :kill "kept")
   ("|foo^ bar" "D" "| bar" :yank "kept" :kill "kept")
-  ;; Without a selection `D' deletes after point.
-  ("foo| bar" "D" "foo|bar" :yank "kept" :kill "kept")
-  ("|foobar" "3D" "|bar")
-  ("foo|" "D" "foo|" :error "End of buffer")
+  ;; The cursor stays in place, on the character after the deleted text.
+  ("x ^foo| bar" "D" "x | bar" :yank "kept" :kill "kept")
+  ;; On one character, such as a bare cursor, `D' works like Backspace:
+  ;; the cursor goes onto the character before the deleted one.
+  ("foo| bar" "D" "fo|obar" :yank "kept" :kill "kept")
+  ("foo| bar" "hD" "f|o bar" :yank "kept" :kill "kept")
+  ("ab|cd" "DD" "|ad" :yank "kept" :kill "kept")
+  ;; At the beginning of the buffer the cursor goes onto the first character.
+  ("^f|oo" "D" "|oo" :yank "kept" :kill "kept")
+  ("foo|\nbar" "D" "fo|obar")
+  ("foo|" "D" "foo|")
+  ("fo|o bar" "C-SPC D" "f|o bar")
   ;; `DEL' does nothing in Normal state, because `d' deletes.
   ("foo|" "DEL" "foo|")
   ("^foo| bar" "DEL" "^foo| bar"))
@@ -544,11 +867,23 @@ MODE: (:mode MODE INPUT KEYS EXPECTED...)."
 (hel-test-table edit-change
   ("^foo| bar" "c" "| bar" :state insert :kill "foo")
   ("|foo^ bar" "c" "| bar" :state insert :kill "foo")
-  ;; The typed text becomes the selection on leaving Insert state.
+  ;; Change selects the typed text.
   ("^foo| bar" "cbaz<escape>" "^baz| bar")
-  ;; Without a selection `c' deletes the character before point.
-  ("foo| bar" "c" "fo| bar" :state insert)
-  ("|foo" "c" "|foo" :state insert)
+  ;; One character, such as a bare cursor, is deleted and stays out of the
+  ;; kill ring.
+  ("foo| bar" "c" "foo|bar" :state insert :yank "kept" :kill "kept")
+  ("|foo" "c" "|oo" :state insert :yank "kept" :kill "kept")
+  ("^f|oo" "c" "|oo" :state insert :yank "kept" :kill "kept")
+  ;; A single typed character becomes the cursor character.
+  ("fo|o" "cx<escape>" "fo|x")
+  ("f^o|o" "cx<escape>" "f|xo")
+  ("f|o^o" "cx<escape>" "f|xo")
+  ;; With nothing typed, the cursor stays where the text was deleted.
+  ("fo|o" "c<escape>" "fo|")
+  ;; A newline under the cursor joins the lines.
+  ("foo|\nbar" "c" "foo|bar" :state insert :yank "kept" :kill "kept")
+  ;; At the end of the buffer there is nothing to delete.
+  ("foo|" "c" "foo|" :state insert :yank "kept" :kill "kept")
   ;; A linewise selection leaves an empty line.
   ("fo|o\nbar\n" "xc" "|\nbar\n" :state insert :kill "foo\n")
   ;; On an empty line `c' inserts the indentation.
@@ -562,26 +897,42 @@ MODE: (:mode MODE INPUT KEYS EXPECTED...)."
 (hel-test-table edit-copy
   ("^foo| bar" "y" "^foo| bar" :kill "foo")
   ("|foo^ bar" "y" "|foo^ bar" :kill "foo")
-  ;; No selection: nothing is copied.
-  ("foo| bar" "y" "foo| bar" :yank "kept" :kill "kept")
+  ;; One character, such as a bare cursor, is copied.
+  ("foo| bar" "y" "foo| bar" :kill " ")
+  ("^f|oo" "y" "|foo" :kill "f")
+  ;; At the end of the buffer there is nothing to copy.
+  ("foo|" "y" "foo|" :yank "kept" :kill "kept")
   ("fo|o\nbar\n" "xy" "|foo\n^bar\n" :kill "foo\n")
   ;; `y' stops extending.
-  ("|foo bar" "vlly" "^fo|o bar" :kill "fo")
-  ("|foo bar" "vllyl" "foo| bar" :kill "fo")
+  ("|foo bar" "vlly" "^foo| bar" :kill "foo")
+  ("|foo bar" "vllyl" "foo| bar" :kill "foo")
   ;; With the universal argument the selection goes to the last kill.
   ("^foo| bar" "M-uy" "^foo| bar" :yank "first" :kill "first foo"))
 
 (hel-test-table edit-paste
-  ;; The pasted text becomes the selection.
-  ("foo| bar" "p" "foo^xx| bar" :yank "xx")
+  ;; The pasted text becomes the selection.  Without a region `p' pastes
+  ;; after the cursor character and `P' before it, but `p' on a newline
+  ;; keeps to its line.
+  ("foo| bar" "p" "foo ^xx|bar" :yank "xx")
   ("foo| bar" "P" "foo^xx| bar" :yank "xx")
   ("^foo| bar" "p" "foo^xx| bar" :yank "xx")
   ("^foo| bar" "P" "^xx|foo bar" :yank "xx")
   ;; The selection direction is kept.
   ("|foo^ bar" "p" "foo|xx^ bar" :yank "xx")
   ("|foo^ bar" "P" "|xx^foo bar" :yank "xx")
+  ;; A region of one character pastes as a bare cursor does.
+  ("f|o^o" "p" "fo^xx|o" :yank "xx")
+  ("foo|\nbar" "p" "foo^xx|\nbar" :yank "xx")
+  ("foo^\n|bar" "p" "foo^xx|\nbar" :yank "xx")
   ;; A text with a newline loses it on a selection that is not linewise.
   ("^foo| bar" "p" "foo^xx| bar" :yank "xx\n")
+  ;; Only the last newline goes: a blank line in the text is text.
+  ("^foo| bar" "p" "foo^xx\n| bar" :yank "xx\n\n")
+  ;; The selection decides alone, also at the end of a buffer without
+  ;; a final newline: there `vl' selects characters, and not a line.
+  ("foo\nb|ar" "vlp" "foo\nbar^xx|" :yank "xx\n")
+  ("foo\nb|ar" "vlP" "foo\nb^xx|ar" :yank "xx\n")
+  ("foo\nb|ar\n" "vlp" "foo\nbar^xx|\n" :yank "xx\n")
   ;; A linewise selection pastes on separate lines.
   ("fo|o\nbar\n" "xp" "foo\n|xx\n^bar\n" :yank "xx\n")
   ("fo|o\nbar\n" "xP" "|xx\n^foo\nbar\n" :yank "xx\n")
@@ -591,10 +942,11 @@ MODE: (:mode MODE INPUT KEYS EXPECTED...)."
   ("^foo| bar" "yp" "foo^foo| bar")
   ("fo|o\nbar\n" "xyp" "foo\n|foo\n^bar\n")
   ;; Without a selection a text with a newline loses it.
-  ("fo|o\nbar\n" "xdp" "^foo|bar\n" :kill "foo\n")
+  ("fo|o\nbar\n" "xdp" "b^foo|ar\n" :kill "foo\n")
   ;; Paste in programming modes indents the pasted lines.
   (:mode c-mode "{\n  a;|\n}\n" "p" "{\n  a;^xx|\n}\n" :yank "xx")
-  (:mode c-mode "{\n|  a;\n}\n" "xp" "{\n  a;\n|  xx\n^}\n" :yank "xx\n"))
+  (:mode c-mode "{\n|  a;\n}\n" "xp" "{\n  a;\n|  xx\n^}\n" :yank "xx\n")
+  (:mode c-mode "{\n|  a;\n}\n" "xp C-p" "{\n  a;\n|  yy\n^}\n" :yank "yy\n"))
 
 (ert-deftest hel-behaviour-edit-paste-pop ()
   "`C-p' and `C-n' replace the pasted text with other kills."
@@ -602,35 +954,66 @@ MODE: (:mode MODE INPUT KEYS EXPECTED...)."
     (kill-new "one")
     (kill-new "two")
     (kill-new "three")
-    (hel-test-expect "p" "foo^three| bar")
-    (hel-test-expect "C-p" "foo^two| bar")
-    (hel-test-expect "C-p" "foo^one| bar")
-    (hel-test-expect "C-n" "foo^two| bar")))
+    (hel-test-expect "p" "foo ^three|bar")
+    (hel-test-expect "C-p" "foo ^two|bar")
+    (hel-test-expect "C-p" "foo ^one|bar")
+    (hel-test-expect "C-n" "foo ^two|bar")))
+
+(ert-deftest hel-behaviour-cursors-paste-pop-keeps-each-shape ()
+  "`C-p' gives each cursor the shape of its own paste.
+The main cursor pastes on a line of its own, and the secondary cursor,
+which runs last, pastes into its line."
+  (hel-test-with 'text-mode "a|a\nbb\ncc\n"
+    (kill-new "yy")
+    (kill-new "xx")
+    (hel-test-press! "x")
+    (hel-test-add-secondary-cursor 8 8)
+    (hel-test-expect "p" "aa\n|xx\n^bb\ncc¬xx¦\n")
+    (hel-test-expect "C-p" "aa\n|yy\n^bb\ncc¬yy¦\n")))
 
 (hel-test-table edit-replace-char
   ;; With a selection `r' replaces each character.
   ("^foo| bar" "rx" "^xxx| bar")
   ("|foo^ bar" "rx" "|xxx^ bar")
   ("^a\nb|c" "rx" "^x\nx|c")
-  ;; Without a selection `r' works before point and `R' after point.
-  ("foo| bar" "rx" "fox| bar")
-  ("foo| bar" "2rx" "fxx| bar")
-  ("foo| bar" "Rx" "foo|xbar")
-  ("foo| bar" "2Rx" "foo|xxar")
-  ;; A count larger than the line stops at the buffer end.
-  ("fo|o" "5Rx" "fo|x")
-  ("fo|o" "5rx" "xx|o"))
+  ("|abc" "r RET" "|\nbc")
+  ("|abc" "r C-j" "|\nbc")
+  ("^a\nb|c" "r RET" "^\n\n\n|c")
+  ;; Without a selection `r' replaces the cursor character.
+  ("foo| bar" "rx" "foo|xbar")
+  ("foo| bar" "hrx" "fo|x bar")
+  ("fo|o bar" "C-SPC rx" "fo|x bar")
+  ;; `r' reads no character for a newline, which stays, nor at the end of
+  ;; the buffer.
+  ("foo|\nbar" "r" "foo|\nbar")
+  ("foo|" "r" "foo|"))
 
 (hel-test-table edit-replace-with-kill
   ("^foo| bar" "R" "^xx| bar" :yank "xx" :kill "xx")
   ("|foo^ bar" "R" "|xx^ bar" :yank "xx" :kill "xx")
-  ("fo|o\nbar\n" "xR" "|xx\n^bar\n" :yank "xx"))
+  ("fo|o\nbar\n" "xR" "|xx\n^bar\n" :yank "xx")
+  ;; Without a selection `R' replaces the cursor character, and the pasted
+  ;; text becomes a forward selection, so the cursor ends on its last
+  ;; character.
+  ("foo| bar" "R" "foo^xx|bar" :yank "xx")
+  ("foo| bar" "hR" "fo^xx| bar" :yank "xx")
+  ("fo|o bar" "C-SPC R" "fo^xx| bar" :yank "xx")
+  ("f|o^o bar" "R" "f^xx|o bar" :yank "xx")
+  ("foo|" "R" "foo|" :yank "xx"))
 
 ;;; Editing: lines
 
 (hel-test-table edit-join
   ("fo|o\n  bar\nbaz" "J" "fo|o bar\nbaz")
-  ("foo|\nbar" "J" "foo |bar")
+  ;; The cursor stays on the space that replaces the newline.
+  ("foo|\nbar" "J" "foo| bar")
+  ;; The last line has no next line, so `J' joins nothing there.
+  ("foo\nb|ar" "J" "foo\nb|ar")
+  ("foo\nb|ar\n" "J" "foo\nb|ar\n")
+  ;; A selection that ends on the last line joins the lines in it.
+  ("f^oo\nb|ar" "J" "f^oo b|ar")
+  ;; An empty last line is a line, and joins.
+  ("b|ar\n\n" "J" "b|ar\n")
   ;; A selection joins all of its lines.
   ("^a\nb\nc\n|d" "J" "^a b c\n|d")
   ("^a\nb\nc|\nd" "J" "^a b c|\nd")
@@ -646,7 +1029,7 @@ MODE: (:mode MODE INPUT KEYS EXPECTED...)."
   ("foo\nb|ar" "O" "foo\n|\nbar" :state insert)
   ("foo|" "o" "foo\n|" :state insert)
   ("|foo" "O" "|\nfoo" :state insert)
-  ("fo|o\nbar" "ox<escape>" "foo\nx|\nbar")
+  ("fo|o\nbar" "ox<escape>" "foo\n|x\nbar")
   ;; A selection: the new line goes outside of its end.
   ("^a\nb|\nc" "o" "a\nb\n|\nc" :state insert)
   ("^a\nb|\nc" "O" "|\na\nb\nc" :state insert)
@@ -667,7 +1050,9 @@ MODE: (:mode MODE INPUT KEYS EXPECTED...)."
   ("fo|o\nbar" "2[SPC" "\n\nfo|o\nbar")
   ;; The selection keeps its text.
   ("^foo| bar\nbaz" "]SPC" "^foo| bar\n\nbaz")
-  ("^foo| bar\nbaz" "[SPC" "\n^foo| bar\nbaz"))
+  ("^foo| bar\nbaz" "[SPC" "\n^foo| bar\nbaz")
+  ;; The blank lines go above the first line of a forward selection.
+  ("a\n^b\nc|d" "[SPC" "a\n\n^b\nc|d"))
 
 (hel-test-table edit-indent
   ;; Without a selection the current line moves by one column.
@@ -678,6 +1063,8 @@ MODE: (:mode MODE INPUT KEYS EXPECTED...)."
   ;; A partial selection moves all of its lines and stays on its text.
   ("f^oo\nb|ar\nbaz" ">" " f^oo\n b|ar\nbaz")
   ("  f^oo\n  b|ar\nbaz" "<" " f^oo\n b|ar\nbaz")
+  ;; An indent of the last line leaves the buffer without a final newline.
+  ("foo\n^ba|r" ">" "foo\n ^ba|r")
   ;; A line selection stays linewise.
   ("^a\nb\n|c" ">" "^ a\n b\n|c")
   ("^ a\n b\n|c" "<" "^a\nb\n|c")
@@ -705,14 +1092,17 @@ MODE: (:mode MODE INPUT KEYS EXPECTED...)."
   ("^Foo bar| baz" "gU" "^FOO BAR| baz")
   ("^Foo bAr| baz" "~" "^fOO BaR| baz")
   ("|Foo^ bar" "~" "|fOO^ bar")
-  ;; Without a selection the cursor stays and the count goes after it.
+  ;; Without a selection they change the cursor character, and the cursor
+  ;; stays.
   ("|foo" "gU" "|Foo")
-  ("|foo" "2gU" "|FOo")
+  ("fo|o" "hgU" "f|Oo")
   ("|FOO" "gu" "|fOO")
-  ("|FOO" "3`" "|foo")
-  ;; `~' without a selection moves over the character, as it does in Vim.
-  ("|foo" "~" "F|oo")
-  ("|foo" "~~" "FO|o"))
+  ("|foo" "~" "|Foo")
+  ("|foo" "~~" "|foo")
+  ("fo|o" "h~" "f|Oo")
+  ("fo|o bar" "C-SPC ~" "fo|O bar")
+  ("fo|O bar" "C-SPC `" "fo|o bar")
+  ("fo|o bar" "C-SPC M-`" "fo|O bar"))
 
 (hel-test-table edit-fill
   ("|aaa bbb\nccc\n" "gq" "|aaa bbb ccc\n")
@@ -723,6 +1113,72 @@ MODE: (:mode MODE INPUT KEYS EXPECTED...)."
   "`.' repeats the last command."
   (hel-test-with 'text-mode "|abcd"
     (hel-test-expect "D." "|cd")))
+
+;;; The line selection of an empty line
+;;
+;; On an empty line `x' and a bare cursor cover the same newline, and the
+;; user means different things by them.  A marked text shows the line
+;; selection as an active region: "a\n|\n^b\n".
+
+(hel-test-table empty-line
+  ;; `x' selects the empty line, and the next `x' adds the next line.
+  ("a\n|\nb\n" "x" "a\n|\n^b\n")
+  ("a\n|\nb\n" "x x" "a\n^\nb\n|")
+  ("a\n|\nb\n" "x X" "|a\n\n^b\n")
+  ;; Paste fills the empty line from a bare cursor.  A line selection
+  ;; pastes on separate lines, after it with `p' and before it with `P'.
+  ("a\n|\nb\n" "p" "a\n^foo|\nb\n" :yank "foo\n")
+  ("a\n|\nb\n" "p" "a\n^foo|\nb\n" :yank "foo")
+  ("a\n|\n^b\n" "p" "a\n\n^foo\n|b\n" :yank "foo\n")
+  ("a\n|\n^b\n" "p" "a\n\n^foo\n|b\n" :yank "foo")
+  ("a\n|\nb\n" "P" "a\n^foo|\nb\n" :yank "foo")
+  ("a\n|\n^b\n" "P" "a\n^foo\n|\nb\n" :yank "foo")
+  ;; `R' replaces the empty line with the text.
+  ("a\n|\nb\n" "R" "a\n^foo|b\n" :yank "foo")
+  ("a\n|\n^b\n" "R" "a\n^foo\n|b\n" :yank "foo")
+  ;; `C-p' replaces the text and keeps the line-paste shape.
+  ("a\n|\n^b\n" "p C-p" "a\n\n^bar\n|b\n" :yank "bar")
+  ("a\n|\n^b\n" "p C-p" "a\n\n^\nbar\n\n|b\n" :yank "\nbar\n\n")
+  ("a\n|\n^\nb\n" "p C-p" "a\n\n^\nbar\n\n|\nb\n" :yank "\nbar\n\n")
+  ;; Newlines in the pasted text stay as they are.
+  ("a\n|\n^b\n" "p" "a\n\n^\n\nfoo\n\n|b\n" :yank "\n\nfoo\n\n")
+  ("a\n|\n^b\n" "P" "a\n^foo\n\nbar\n|\nb\n" :yank "foo\n\nbar\n")
+  ("a\n|\n^b\n" "p" "a\n\n^\n\n|b\n" :yank "\n\n")
+  ;; The same rules apply at the edges of the buffer.
+  ("|\n^b\n" "p" "\n^foo\n|b\n" :yank "foo")
+  ("a\n|\n^" "P" "a\n^foo\n|\n" :yank "foo")
+  ;; Two empty lines are whole lines, and a line of blanks is not empty.
+  ("a\n|\n\nb\n" "xxp" "a\n\n\n^foo\n|b\n" :yank "foo")
+  ("a\n|  \n^b\n" "p" "a\n  \n|foo\n^b\n" :yank "foo")
+  ;; Surround puts the delimiters on lines of their own around the line.
+  ("a\n|\nb\n" "m s (" "a\n( |\n )b\n")
+  ("a\n|\n^b\n" "m s (" "a\n(\n|\n^)\nb\n")
+  ;; These keys give one result on both forms.
+  ("a\n|\nb\n" "c <escape>" "a\n|\nb\n" :kill "")
+  ("a\n|\n^b\n" "c <escape>" "a\n|\nb\n" :kill "\n")
+  ("a\n|\nb\n" "o <escape>" "a\n\n|\nb\n")
+  ("a\n|\n^b\n" "o <escape>" "a\n\n|\nb\n")
+  ("a\n|\nb\n" "] SPC" "a\n|\n\nb\n")
+  ("a\n|\n^b\n" "] SPC" "a\n|\n^\nb\n")
+  ;; The line selection is a line: `d' and `c' put it in the kill ring.
+  ;; A bare cursor deletes a character, and `D' then works like Backspace.
+  ("a\n|\nb\n" "d" "a\n|b\n" :kill "")
+  ("a\n|\n^b\n" "d" "a\n|b\n" :kill "\n")
+  ("a\n|\nb\n" "D" "a|\nb\n")
+  ("a\n|\n^b\n" "D" "a\n|b\n")
+  ;; `;' collapses the line selection to a bare cursor.
+  ("a\n|\n^b\n" ";" "a\n|\nb\n")
+  ;; A motion that lands on the newline of an empty line selects
+  ;; characters, never the line.
+  ("a\n\n|b\n" "T RET" "a\n|\nb^\n")
+  ("a\n\n|b\n" "F RET N" "a\n\nb|\n")
+  ;; The line selection survives the commands that keep the selection,
+  ;; undo, and a walk back through the selection history.
+  ("a\n|\n^b\n" ">" "a\n|\n^b\n")
+  ("a\n|\n^b\n" "y" "a\n|\n^b\n")
+  ("a\n|\n^b\n" "d u" "a\n|\n^b\n")
+  ("a\n|\n^b\n" "] SPC u" "a\n|\n^b\n")
+  (:mode emacs-lisp-mode "(a\n|\n^b)" "M-o M-i" "(a\n|\n^b)"))
 
 ;;; Undo and redo
 
@@ -737,7 +1193,7 @@ MODE: (:mode MODE INPUT KEYS EXPECTED...)."
   ;; There is nothing to undo.
   ("|foo" "u" "|foo" :error "No further undo")
   ;; Undo works over the whole buffer, and not in the selection.
-  ("^foo| bar" "D%u" "^foo| bar")
+  ("^foo| bar\n" "D%u" "^foo| bar\n")
   ;; An insert session with one word is one step.
   ("|foo" "ibar<escape>u" "|foo")
   ;; Words typed in Insert state are separate steps.
@@ -747,25 +1203,44 @@ MODE: (:mode MODE INPUT KEYS EXPECTED...)."
 ;;; Insert state
 
 (hel-test-table insert
+  ;; Without a selection `i' inserts before the cursor character and `a'
+  ;; after it.
   ("foo| bar" "i" "foo| bar" :state insert)
-  ("foo| bar" "a" "foo| bar" :state insert)
+  ("foo| bar" "a" "foo |bar" :state insert)
   ("foo| bar" "ix" "foox| bar" :state insert)
-  ("foo| bar" "ax<escape>" "foox| bar")
+  ("foo| bar" "ax<escape>" "foo^ x|bar")
+  ("foo| bar" "hi" "fo|o bar" :state insert)
+  ("foo| bar" "ha" "foo| bar" :state insert)
+  ("fo|o bar" "C-SPC i" "fo|o bar" :state insert)
+  ("fo|o bar" "C-SPC a" "foo| bar" :state insert)
   ;; `i' goes to the start of the selection, `a' to its end.
   ("^foo| bar" "i" "|foo bar" :state insert)
   ("|foo^ bar" "a" "foo| bar" :state insert)
-  ;; The selection comes back on leaving Insert state, with the typed text
-  ;; on the side of the cursor.
+  ;; `i' preserves the text with a backward selection. `a' extends it forward.
   ("^foo| bar" "ix<escape>" "x|foo^ bar")
+  ("^foo| bar" "ixy<escape>" "xy|foo^ bar")
   ("^foo| bar" "ax<escape>" "^foox| bar")
   ("|foo^ bar" "ax<escape>" "^foox| bar")
+  ("f|oo bar" "ix<escape>" "fx|oo bar")
+  ("f^o|o bar" "ix<escape>" "fx|oo bar")
+  ("f|oo bar" "ax<escape>" "f^ox|o bar")
+  ("f|o^o bar" "ax<escape>" "f^ox|o bar")
   ;; `I' and `A' go to the ends of the line.
   ("  fo|o bar\nbaz" "I" "  |foo bar\nbaz" :state insert)
   ("  fo|o bar\nbaz" "A" "  foo bar|\nbaz" :state insert)
   ("  ^foo| bar\nbaz" "I" "  |foo bar\nbaz" :state insert)
   ("  ^foo| bar\nbaz" "A" "  foo bar|\nbaz" :state insert)
   ("fo|o" "Ix<escape>" "xfoo" :text-only t)
-  ("fo|o" "Ax<escape>" "foox|")
+  ("fo|o" "Ax<escape>" "foo|x")
+  ;; Entry sets the direction even when nothing is typed.
+  ("^foo| bar" "i<escape>" "|foo^ bar")
+  ("|foo^ bar" "a<escape>" "^foo| bar")
+  ("fo|o" "a<escape>" "fo|o")
+  ("fo|o" "A<escape>" "foo|")
+  ;; Emacs movement in Insert state keeps the selection anchor.
+  ("fo|o" "ix<left><left><escape>" "f|oxo^")
+  ("fo|o" "ix<left><left><left><escape>" "|foxo^")
+  ("f|oo" "ix<right><right><escape>" "fxo|o")
   ;; Keys insert their own text in Insert state.
   ("|" "ihjkl SPC wbe" "hjkl wbe|" :state insert)
   ("fo|o" "iRET" "fo\n|o" :state insert)
@@ -777,6 +1252,108 @@ MODE: (:mode MODE INPUT KEYS EXPECTED...)."
   ;; A line in a programming mode keeps its indentation.
   (:mode c-mode "{\n  fo|o;\n}\n" "I" "{\n  |foo;\n}\n" :state insert)
   (:mode python-mode "def a():\n    fo|o\n" "I" "def a():\n    |foo\n" :state insert))
+
+(hel-test-table insert-exit
+  ;; The direction is set by the entry command, not by typing.
+  ("|foo^ bar" "i<escape>" "|foo^ bar")
+  ("^foo| bar" "a<escape>" "^foo| bar")
+  ;; Typing at the anchor selects the inserted text, including at EOF.
+  ("|" "ixy<escape>" "^xy|")
+  ("|" "axy<escape>" "^xy|")
+  ("|foo" "cxy<escape>" "^xy|oo")
+  ("^foo| bar" "cxy<escape>" "^xy| bar")
+  ("  ^foo| bar" "Ixy<escape>" "  ^xy|foo bar")
+  ("^foo| bar" "Axy<escape>" "foo bar^xy|")
+  ("|foo\nbar" "oxy<escape>" "foo\n^xy|\nbar")
+  ("|foo\nbar" "Oxy<escape>" "^xy|\nfoo\nbar")
+  ;; `a' keeps the selected newline and inserts before it.
+  ("^foo\n|bar" "a<escape>" "^foo\n|bar")
+  ("^foo\n|bar" "axy<escape>" "^fooxy\n|bar")
+  ("foo|\nbar" "axy<escape>" "foo^xy\n|bar")
+  ;; Deleting the selected char leaves the mark before the replacement text.
+  ("f|oo" "i<deletechar>xy<escape>" "f^xy|o")
+  ;; At the anchor, insertion leaves the mark before the inserted text.
+  ("|foo^ bar" "i<right><right><right>xy<escape>" "foo^xy| bar"))
+
+(hel-test-table insert-exit-on-empty-line
+  ("Some text|" "iRET RET<escape>" "Some text\n\n|")
+  ("Some text|" "iRET<escape>" "Some text\n|")
+  ("|" "iRET RET<escape>" "\n\n|")
+  ("Some text\n\n|" "i<escape>" "Some text\n\n|")
+  ("Some text|" "iRET RET x<escape>" "Some text^\n\nx|")
+  ("Some text|\nend" "iRET RET<escape>" "Some text\n\n|\nend")
+  ("Some text|\nend" "aRET RET<escape>" "Some text\n\n|\nend")
+  ("Some text|\n\nend" "aRET RET<escape>" "Some text\n\n|\n\nend")
+  (:mode org-mode "Some text|\n\n\n" "aRET RET<escape>"
+         "Some text\n\n|\n\n\n"))
+
+(ert-deftest hel-behaviour-insert-exit-secondary-final-empty-line ()
+  "A secondary cursor at the final empty line stays there on Insert exit."
+  (hel-test-with 'text-mode "|foo\nbar"
+    (hel-test-add-secondary-cursor (point-max))
+    (hel-test-press! "iRET RET<escape>")
+    (hel-with-each-cursor
+      (when (eobp)
+        (should (bolp))
+        (should (hel-selection-empty-p (hel-selection)))))
+    (should (equal (hel-test-selections) '("f" "")))))
+
+(hel-test-table insert-exit-extend
+  ;; `v I' and `v A' move the head while keeping the anchor char.
+  ("fo|o bar\n" "vIxy<escape>" "xy|foo^ bar\n")
+  ("f|oo bar\n" "vAxy<escape>" "f^oo barxy\n|")
+  ;; Reaching the same anchor char still preserves it through typing.
+  ("|foo" "vIxy<escape>" "xy|foo")
+  ;; At EOF there is no char to include after point.
+  ("f|oo bar" "vAxy<escape>" "f^oo barxy|")
+  ;; A backward selection keeps the char at its opposite end.
+  ("f|oo^ bar\n" "vAxy<escape>" "fo^o barxy\n|"))
+
+(ert-deftest hel-behaviour-insert-exit-secondary-selections ()
+  "Each cursor selects from its mark to the end of its inserted text."
+  (hel-test-with 'text-mode "|foo\nbar"
+    (hel-test-expect "Ccxy<escape>" "¬xy¦oo\n^xy|ar"))
+  (hel-test-with 'text-mode "|foo\nbar"
+    (hel-test-expect "CIxy<escape>" "¬xy¦foo\n^xy|bar"))
+  (hel-test-with 'text-mode "|foo\nbar"
+    (hel-test-expect "Cxaxy<escape>" "¬fooxy\n¦^barxy\n|")))
+
+(ert-deftest hel-behaviour-insert-exit-keeps-native-mark-insertion-type ()
+  "Insert state does not change the native mark's insertion type."
+  (dolist (key '("i" "a" "c" "I" "A" "o" "O"))
+    (dolist (insertion-type '(nil t))
+      (hel-test-with 'text-mode "|foo\nbar"
+        (set-marker-insertion-type (mark-marker) insertion-type)
+        (hel-test-press! (concat key "xy"))
+        (should (eq (marker-insertion-type (mark-marker)) insertion-type))
+        (hel-test-press! "<escape>")
+        (should (eq (marker-insertion-type (mark-marker)) insertion-type))))))
+
+(ert-deftest hel-behaviour-insert-exit-adjacent-newline-anchors ()
+  "Each mark stays before text inserted at its position."
+  (hel-test-with 'text-mode "|a\n"
+    (hel-test-add-secondary-cursor 3)
+    (hel-test-add-secondary-cursor 2)
+    (hel-test-press! "aX<escape>")
+    (should (equal (hel-test-selections) '("aXX" "XX\n" "X")))))
+
+(ert-deftest hel-behaviour-insert-exit-completion-replacement-selection ()
+  "Completion replacement text remains between the mark and point."
+  (hel-test-with 'text-mode "|foo"
+    (hel-test-press! "cabc")
+    (delete-region (point-min) (point))
+    (insert "replacement")
+    (hel-test-expect "<escape>" "^replacement|oo")))
+
+(ert-deftest hel-behaviour-insert-exit-empty-line-becomes-bare-cursor ()
+  "An empty-line selection returns as a bare cursor after Insert."
+  (dolist (key '("i" "a"))
+    (hel-test-with 'text-mode "|\nfoo"
+      (hel-test-press! (concat "x" key "<escape>"))
+      (should (hel-bare-cursor-p (hel-selection))))
+    (hel-test-with 'text-mode "|\nfoo"
+      (hel-test-press! (concat key "<escape>"))
+      (should (hel-bare-cursor-p (hel-selection))))))
 
 ;;; Text objects: words
 
@@ -1044,25 +1621,26 @@ MODE: (:mode MODE INPUT KEYS EXPECTED...)."
 ;;; Match brackets
 
 (hel-test-table match
-  ("|(foo)" "mm" "(foo)|")
-  ("(foo)|" "mm" "|(foo)")
-  ("|[foo]" "mm" "[foo]|")
-  ("[foo]|" "mm" "|[foo]")
-  ("|{foo}" "mm" "{foo}|")
-  ("{foo}|" "mm" "|{foo}")
-  ;; Inside of brackets `mm' goes after the closing one.
-  ("(f|oo)" "mm" "(foo)|")
-  ("(a (b|) c)" "mm" "(a (b)| c)")
-  ("(a |(b) c)" "mm" "(a (b)| c)")
+  ("|(foo)" "mm" "(foo|)")
+  ("(foo|)" "mm" "|(foo)")
+  ("|[foo]" "mm" "[foo|]")
+  ("[foo|]" "mm" "|[foo]")
+  ("|{foo}" "mm" "{foo|}")
+  ("{foo|}" "mm" "|{foo}")
+  ;; Inside of brackets `mm' goes to the closing one.
+  ("(f|oo)" "mm" "(foo|)")
+  ("(a (b|) c)" "mm" "(a |(b) c)")
+  ("(a |(b) c)" "mm" "(a (b|) c)")
   ;; Nesting and lines.
-  ("|(a (b)\n c)" "mm" "(a (b)\n c)|")
-  ("(a (b)\n c)|" "mm" "|(a (b)\n c)")
-  ;; `mm' drops the selection.
+  ("|(a (b)\n c)" "mm" "(a (b)\n c|)")
+  ("(a (b)\n c|)" "mm" "|(a (b)\n c)")
+  ;; `mm' drops the selection and starts from its head character.
   ("^(foo)|" "mm" "|(foo)")
-  ;; Nothing to match.
+  ;; Nothing to match, and the empty selection at the end of the buffer.
   ("fo|o" "mm" "fo|o")
-  (:mode c-mode "|{ a(b); }" "mm" "{ a(b); }|")
-  (:mode emacs-lisp-mode "|(a \")\" b)" "mm" "(a \")\" b)|"))
+  ("(foo)|" "mm" "(foo)|")
+  (:mode c-mode "|{ a(b); }" "mm" "{ a(b); |}")
+  (:mode emacs-lisp-mode "|(a \")\" b)" "mm" "(a \")\" b|)"))
 
 ;;; Surround
 
@@ -1173,6 +1751,7 @@ MODE: (:mode MODE INPUT KEYS EXPECTED...)."
   ("<a>fo|o</a>" "mrtRET b RET" "<b>fo|o</b>")
   ("<a>fo|o</a>" "mrtRET b SPC c=\"d\" RET" "<b c=\"d\">fo|o</b>"))
 
+
 ;;; Multiple cursors: creating
 
 (hel-test-table cursors-copy
@@ -1196,15 +1775,17 @@ MODE: (:mode MODE INPUT KEYS EXPECTED...)."
 (hel-test-table cursors-split-lines
   ("^ab\ncd\nef|" "M-s" "¬ab¦\n¬cd¦\n^ef|")
   ("^ab\ncd\n|" "M-s" "¬ab¦\n^cd|\n")
-  ("a^b\nc|d" "M-s" "a¬b¦\n^c|d")
+  ("a^b\nc|d" "M-s" "a¦b\n|cd")
   ("^abc|" "M-s" "^abc|")
-  ("a|b" "M-s" "a|b"))
+  ("a|b" "M-s" "a|b")
+  ;; A backward selection splits the same way.
+  ("|ab\ncd^" "M-s" "¬ab¦\n^cd|"))
 
 (hel-test-table cursors-select
   ;; `s' selects all matches of a regexp inside the selection.
   ("^foo bar foo|" "sfoo RET" "^foo| bar ¬foo¦")
   ("^foo bar foo| foo" "sfoo RET" "^foo| bar ¬foo¦ foo")
-  ("^a1 b22 c333|" "s\\d+ RET" "a^1| b¬22¦ c¬333¦")
+  ("^a1 b22 c333|" "s\\d+ RET" "a|1 b¬22¦ c¬333¦")
   ;; Each match of a group selects only the group.
   ("^foo=1 bar=2|" "s(\\w+)= RET" "^foo|=1 ¬bar¦=2")
   ;; PCRE syntax.
@@ -1215,9 +1796,10 @@ MODE: (:mode MODE INPUT KEYS EXPECTED...)."
   ("^foo|" "sRET" "^foo|")
   ;; Without a selection `s' does nothing and does not prompt.
   ("foo|" "s" "foo|")
+  ("f^o|o" "s" "f|oo")
   ;; `S' selects the text between the matches.
-  ("^a,b,c|" "S, RET" "^a|,¬b¦,¬c¦")
-  ("^a, b, c|" "S,\\s* RET" "^a|, ¬b¦, ¬c¦")
+  ("^a,b,c|" "S, RET" "|a,¦b,¦c")
+  ("^a, b, c|" "S,\\s* RET" "|a, ¦b, ¦c")
   ("^abc|" "Szzz RET" "^abc|")
   ;; `%' and then `s' work on the whole buffer.
   ("|foo\nbar\nfoo\n" "%sfoo RET" "^foo|\nbar\n¬foo¦\n")
@@ -1235,8 +1817,8 @@ MODE: (:mode MODE INPUT KEYS EXPECTED...)."
   ("|a\nb\nc" "CCggM-," "a\n|b\n¦c")
   ("|a\nb" "CM-," "|a\nb")
   ;; `Esc' and `;' drop selections and keep the cursors.
-  ("^fo|o\nbar" "C<escape>" "fo¦o\nba|r")
-  ("^fo|o\nbar" "C;" "fo¦o\nba|r"))
+  ("^fo|o\nbar" "C<escape>" "f¦oo\nb|ar")
+  ("^fo|o\nbar" "C;" "f¦oo\nb|ar"))
 
 (hel-test-table cursors-main
   ;; `gg', `ge' and `G' choose the first and the last cursor.
@@ -1253,7 +1835,14 @@ MODE: (:mode MODE INPUT KEYS EXPECTED...)."
   ("x\n|a\nb\nc\ny" "CC)" "x\n|a\n¦b\n¦c\ny")
   ("x\n|a\nb\nc\ny" "CC))" "x\n¦a\n|b\n¦c\ny")
   ("x\n|a\nb\nc\ny" "CC)))" "x\n¦a\n¦b\n|c\ny")
-  ("x\n|a\nb\nc\ny" "CC2)" "x\n¦a\n|b\n¦c\ny"))
+  ("x\n|a\nb\nc\ny" "CC2)" "x\n¦a\n|b\n¦c\ny")
+  ;; A forward selection has its point after its last character.
+  ("^foo bar baz|" "s\\w+ RET )" "¬foo¦ ^bar| ¬baz¦")
+  ("^foo bar baz|" "s\\w+ RET ))" "¬foo¦ ¬bar¦ ^baz|")
+  ("^foo bar baz|" "s\\w+ RET )))" "^foo| ¬bar¦ ¬baz¦")
+  ("^foo bar baz|" "s\\w+ RET (" "¬foo¦ ¬bar¦ ^baz|")
+  ("^foo bar baz|" "s\\w+ RET ((" "¬foo¦ ^bar| ¬baz¦")
+  ("^foo bar baz|" "s\\w+ RET (((" "^foo| ¬bar¦ ¬baz¦"))
 
 (ert-deftest hel-behaviour-cursors-restore ()
   "`gv' restores the cursors that `,' removed."
@@ -1281,39 +1870,69 @@ MODE: (:mode MODE INPUT KEYS EXPECTED...)."
   ("^foo bar baz|" "s\\w+ RET KRET" "^foo| ¬bar¦ ¬baz¦"))
 
 (hel-test-table cursors-align
-  ("^a=1\nbbb=2|" "s= RET &" "a  ^=|1\nbbb¬=¦2")
-  ("^aaa=1\nb=2|" "s= RET &" "aaa^=|1\nb  ¬=¦2")
+  ("^a=1\nbbb=2|" "s= RET &" "a  |=1\nbbb¦=2")
+  ("^aaa=1\nb=2|" "s= RET &" "aaa|=1\nb  ¦=2")
   ;; Each column of cursors aligns separately.
-  ("^a,b\nccc,ddd,|" "s, RET &" "a  ^,|b\nccc¬,¦ddd¬,¦"))
+  ("^a,b\nccc,ddd,|" "s, RET &" "a  |,b\nccc¦,ddd¦,")
+  ;; A forward selection gets the spaces before it, not inside it.
+  ("^a=x\nbbb=y|" "s=. RET &" "a  ^=x|\nbbb¬=y¦"))
 
 (hel-test-table cursors-merge
   ("^a,b,c|" "s\\w RET M--" "^a,b,c|")
-  ("|a\nb\nc" "CC M--" "^a\nb\n|c")
+  ;; The merged selection takes in the cursor character of the last cursor.
+  ("|a\nb\nc" "CC M--" "^a\nb\nc|")
   ;; The selections merge when their lines meet.
   ("|a\nb\nc\n" "Cxx" "^a\nb\nc\n|"))
 
 (hel-test-table cursors-rotate-content
-  ("^a b c|" "s\\w RET M-)" "^c| ¬a¦ ¬b¦")
-  ("^a b c|" "s\\w RET M-(" "^b| ¬c¦ ¬a¦")
-  ("^aa b ccc|" "s\\w+ RET M-)" "^ccc| ¬aa¦ ¬b¦")
-  ("^a b c|" "s\\w RET 2M-)" "^b| ¬c¦ ¬a¦")
-  ("^a b c|" "s\\w RET M-)M-(" "^a| ¬b¦ ¬c¦"))
+  ("^a b c|" "s\\w RET M-)" "|c ¦a ¦b")
+  ("^a b c|" "s\\w RET M-(" "|b ¦c ¦a")
+  ("^aa b ccc|" "s\\w+ RET M-)" "^ccc| ¬aa¦ ¦b")
+  ("^a b c|" "s\\w RET 2M-)" "|b ¦c ¦a")
+  ("^a b c|" "s\\w RET M-)M-(" "|a ¦b ¦c")
+  ;; Bare cursors rotate their cursor characters.
+  ("|ab\ncd" "CM-)" "¦cb\n|ad"))
+
+(ert-deftest hel-behaviour-cursors-align-head-characters ()
+  "`&' lines up the head characters: a forward region of one character
+lines up as a bare cursor on that character does."
+  (hel-test-with 'text-mode "a^b|\nccd"
+    (hel-test-add-secondary-cursor 6)       ; "d"
+    (hel-test-expect "&" "a |b\ncc¦d")))
+
+(ert-deftest hel-behaviour-cursors-merge-ignores-a-stale-mark ()
+  "`M--' merges the selections, not the inactive mark of a bare cursor."
+  (hel-test-with 'text-mode "|ab\ncd"
+    (let ((mark-active nil))
+      (hel-test-add-secondary-cursor 2 6))  ; "b", with the mark after "d"
+    (hel-test-expect "M--" "^ab|\ncd")))
+
+(ert-deftest hel-behaviour-cursors-select-skips-bare-cursors ()
+  "`s' searches only inside the selections that are not bare cursors, and
+a bare cursor disappears."
+  (hel-test-with 'text-mode "a|b\ncd"
+    (let ((mark-active t))
+      (hel-test-add-secondary-cursor 6 4))  ; region "cd"
+    (hel-test-expect "s[bd] RET" "ab\nc|d")))
 
 ;;; Multiple cursors: every command runs for all cursors
 
 (hel-test-table cursors-edit
-  ("|foo\nbar" "CD" "¦oo\n|ar")
+  ("|foo\nbar" "CD" "¦oo|\nar")
   ("^fo|o\nbar" "Cd" "¦o\n|r")
-  ("fo|o\nbar" "Cd" "f¦o\nb|r")
+  ("fo|o\nbar" "Cd" "fo¦\nba|")
+  ("fo|o\nbar" "Chd" "f¦o\nb|r")
+  ("fo|o\nbar" "ChrX" "f¦Xo\nb|Xr")
   ("^fo|o\nbar" "CD" "¦o\n|r")
   ("^fo|o\nbar" "Cc" "¦o\n|r" :state insert)
   ("|foo\nbar" "Cix<escape>" "x¦foo\nx|bar")
-  ("|foo\nbar" "Cax<escape>" "x¦foo\nx|bar")
+  ("|foo\nbar" "Cax<escape>" "¬fx¦oo\n^bx|ar")
   ("^fo|o\nbar" "Cax<escape>" "¬fox¦o\n^bax|r")
   ("^fo|o\nbar" "Cix<escape>" "x¦fo¬o\nx|ba^r")
-  ("f|oo\nbar" "Cox<escape>" "foo\nx¦\nbar\nx|")
-  ("f|oo\nbar" "COx<escape>" "x¦\nfoo\nx|\nbar")
-  ("f|oo\nbar" "CAx<escape>" "foox¦\nbarx|")
+  ("^fo|o\nbar" "Cixy<escape>" "xy¦fo¬o\nxy|ba^r")
+  ("f|oo\nbar" "Cox<escape>" "foo\n¦x\nbar\n|x")
+  ("f|oo\nbar" "COx<escape>" "¦x\nfoo\n|x\nbar")
+  ("f|oo\nbar" "CAx<escape>" "foo¦x\nbar|x")
   ("f|oo\nbar" "CIx<escape>" "xfoo\nxbar" :text-only t)
   ("^fo|o\nbar" "CrX" "¬XX¦o\n^XX|r")
   ("^fo|o\nbar" "C~" "¬FO¦o\n^BA|r")
@@ -1324,7 +1943,7 @@ MODE: (:mode MODE INPUT KEYS EXPECTED...)."
   ("^fo|o\nbar" "Cms)" "(¬fo¦)o\n(^ba|)r")
   ("^fo|o\nbar" "CmsX" "X¬fo¦Xo\nX^ba|Xr")
   ("(a|)\n(b)" "Cmd(" "a¦\nb|")
-  ("(a|)\n(b)" "Cmr(]" "[a]¦\n[b]|")
+  ("(a|)\n(b)" "Cmr(]" "[a¦]\n[b|]")
   ("^foo bar| baz" "s\\w+ RET mi\"" "^foo| ¬bar¦ baz"))
 
 (hel-test-table cursors-motion
@@ -1333,33 +1952,33 @@ MODE: (:mode MODE INPUT KEYS EXPECTED...)."
   ("|foo\nbar\nbaz" "Cj" "foo\n¦bar\n|baz")
   ("|foo a\nbar b" "Cw" "¬foo ¦a\n^bar |b")
   ("|foo a\nbar b" "Ce" "¬foo¦ a\n^bar| b")
-  ("fo|o a\nbar b" "Cgh" "¦fo¬o a\n|ba^r b")
-  ("fo|o\nbar" "Cgl" "fo¬o¦\nba^r|")
+  ("fo|o a\nbar b" "Cgh" "¦foo¬ a\n|bar^ b")
+  ("fo|o\nbar" "Cgl" "fo¦o\nba|r")
   ("|foo\nbar\nbaz\n" "Cx" "¦foo\n|¬bar\n^baz\n")
   ("|foo bar\nfoo bar" "Cfa" "¬foo ba¦r\n^foo ba|r")
-  ("|(a)\n(b)" "Cmm" "(a)¦\n(b)|")
+  ("|(a)\n(b)" "Cmm" "(a¦)\n(b|)")
   ("f|oo\nbar" "Cmiw" "¬foo¦\n^bar|")
-  ("(|a)\n(b)" "Cmi(" "(¬a¦)\n(^b|)")
+  ("(|a)\n(b)" "Cmi(" "(¦a)\n(|b)")
   ;; Cursors that meet merge into one.
   ("foo\n|bar" "M-c l" "f|oo\nb¦ar"))
 
 (hel-test-table cursors-commands-that-reset
   ;; `%' keeps one cursor.
-  ("|foo\nbar" "C%" "|foo\nbar^"))
+  ("|foo\nbar\n" "C%" "|foo\nbar\n^"))
 
 (ert-deftest hel-behaviour-cursors-copy-paste ()
   "Each cursor has its own kill ring."
   (hel-test-with 'text-mode "^foo bar|"
     (hel-test-expect "s\\w+ RET" "^foo| ¬bar¦")
     (hel-test-expect "y" "^foo| ¬bar¦")
-    (hel-test-expect "<escape>" "foo| bar¦")
+    (hel-test-expect "<escape>" "fo|o ba¦r")
     (hel-test-expect "p" "foo^foo| bar¬bar¦")))
 
 (ert-deftest hel-behaviour-cursors-same-text-pastes-for-all ()
   "A text that the main cursor copied before the cursors exist goes to all."
   (hel-test-with 'text-mode "^x| a\nb c"
     (hel-test-press! "y;")
-    (hel-test-expect "l C p" "x ¬x¦a\nb ^x|c")))
+    (hel-test-expect "l C p" "x ¦xa\nb |xc")))
 
 (ert-deftest hel-behaviour-cursors-paste-rectangle ()
   "`M-u p' pastes the texts of all selections on separate lines."
@@ -1371,17 +1990,136 @@ MODE: (:mode MODE INPUT KEYS EXPECTED...)."
 
 (ert-deftest hel-behaviour-cursors-undo-is-one-step ()
   "One undo reverts the change of all cursors and brings back their selections."
-  (hel-test-with 'text-mode "^foo foo|"
-    (hel-test-expect "sfoo RET" "^foo| ¬foo¦")
-    (hel-test-expect "d" "| ¦")
-    (hel-test-expect "u" "^foo| ¬foo¦")
-    (hel-test-expect "U" "| ¦")))
+  (hel-test-with 'text-mode "^afoo bfoo|"
+    (hel-test-expect "sfoo RET" "a^foo| b¬foo¦")
+    (hel-test-expect "d" "a| b¦")
+    (hel-test-expect "u" "a^foo| b¬foo¦")
+    (hel-test-redisplay)
+    (should (equal (hel-test-drawn-secondary-cursors)
+                   '((9 10 hel-normal-state-secondary-cursor nil))))
+    (hel-test-expect "U" "a| b¦")
+    (hel-test-redisplay)
+    (should (equal (hel-test-drawn-secondary-cursors)
+                   '((4 4 nil hel-normal-state-secondary-cursor))))))
+
+(ert-deftest hel-behaviour-cursors-undo-restores-cursor-chars ()
+  "Undo brings back the cursor character of each cursor."
+  (hel-test-with 'text-mode "ab|c\nabc"
+    (hel-set-cursor 2)                      ; "b"
+    (hel-test-add-secondary-cursor 6)       ; "b"
+    (should (equal (hel-test-cursor-chars) '(("b" nil) ("b" nil))))
+    (hel-test-press! "d")
+    (should (equal (hel-test-cursor-chars) '(("c" nil) ("c" nil))))
+    (hel-test-press! "u")
+    (should (equal (buffer-string) "abc\nabc"))
+    (should (equal (hel-test-cursor-chars) '(("b" nil) ("b" nil))))
+    (hel-test-redisplay)
+    (should (equal (hel-test-drawn-secondary-cursors)
+                   '((6 7 hel-normal-state-secondary-cursor nil))))
+    (hel-test-press! "U")
+    (hel-test-redisplay)
+    (should (equal (hel-test-drawn-secondary-cursors)
+                   '((5 6 hel-normal-state-secondary-cursor nil))))))
+
+(ert-deftest hel-behaviour-cursors-emacs-state-has-none ()
+  "Entering Emacs state removes the secondary cursors."
+  (hel-test-with 'text-mode "|a\nb"
+    (hel-test-press! "C")
+    (should (hel-test-secondary-cursors))
+    (hel-emacs-state)
+    (should-not (hel-test-secondary-cursors))))
+
+(defvar magit-blame-mode)
+
+(ert-deftest hel-behaviour-cursors-magit-blame-leaves-one ()
+  "The hook of `magit-blame-mode' enters Emacs state, so one cursor stays."
+  (hel-test-with 'text-mode "|a\nb"
+    (hel-test-press! "C")
+    (let ((magit-blame-mode t))
+      (run-hooks 'magit-blame-mode-hook))
+    (should (eq (hel-test-state) 'emacs))
+    (should-not (hel-test-secondary-cursors))))
+
+(ert-deftest hel-behaviour-cursors-wdired-finish-leaves-one ()
+  "The end of a wdired edit returns to Dired in Emacs state with one cursor."
+  (require 'wdired)
+  (let* ((dir (make-temp-file "hel-test-wdired" t))
+         (inhibit-message t))
+    (unwind-protect
+        (progn
+          (dolist (name '("a" "b"))
+            (write-region "" nil (expand-file-name name dir)))
+          (save-window-excursion
+            (let ((buffer (dired dir)))
+              (unwind-protect
+                  (progn
+                    (wdired-change-to-wdired-mode)
+                    (should (eq (hel-test-state) 'normal))
+                    (hel-test-add-secondary-cursor (point) (point))
+                    (should (hel-test-secondary-cursors))
+                    (wdired-finish-edit)
+                    (should (eq major-mode 'dired-mode))
+                    (should (eq (hel-test-state) 'emacs))
+                    (should-not (hel-test-secondary-cursors)))
+                (kill-buffer buffer)))))
+      (delete-directory dir t))))
+
+(ert-deftest hel-behaviour-wdired-escape-collapses-to-the-head ()
+  "`Esc' in wdired collapses a forward selection to its head character."
+  (require 'wdired)
+  (let* ((dir (make-temp-file "hel-test-wdired" t))
+         (inhibit-message t))
+    (unwind-protect
+        (progn
+          (write-region "" nil (expand-file-name "abc" dir))
+          (save-window-excursion
+            (let ((buffer (dired dir)))
+              (unwind-protect
+                  (progn
+                    (wdired-change-to-wdired-mode)
+                    (goto-char (point-min))
+                    (search-forward "abc")
+                    (let ((begin (match-beginning 0)))
+                      (hel-select (cons begin (+ begin 2)) 1)
+                      (hel-test-press! "<escape>")
+                      (should (hel-bare-cursor-p))
+                      (should (equal (hel-selection-bounds)
+                                     (cons (1+ begin) (+ begin 2))))))
+                (kill-buffer buffer)))))
+      (delete-directory dir t))))
+
+(hel-define-command hel-behaviour--append-x-to-e-lines ()
+  "Insert x at the end of the line when the line starts with e.
+The command edits without writing the selection, as an Emacs command does."
+  :multiple-cursors t
+  (interactive)
+  (save-excursion
+    (beginning-of-line)
+    (when (eq (char-after) ?e)
+      (end-of-line)
+      (insert "x"))))
+
+(ert-deftest hel-behaviour-cursors-deactivate-together ()
+  "An edit that deactivates the mark makes every cursor bare.
+This holds also when the command edits at a secondary cursor only."
+  (dolist (text '("ebc\nebc\n" "abc\nebc\n"))
+    (hel-test-with 'text-mode text
+      (hel-select (cons 1 3) 1)
+      (hel-test-add-secondary-cursor 7 5)
+      (hel-test-press! ":hel-behaviour--append-x-to-e-lines RET")
+      (should (equal (list text (-map (-lambda ((_id . selection))
+                                        (hel-bare-cursor-p selection))
+                                      (hel-selections)))
+                     (list text '(t t)))))))
 
 (ert-deftest hel-behaviour-cursors-insert-undo-is-one-step ()
   "One undo reverts a word typed with all cursors."
   (hel-test-with 'text-mode "|foo\nbar"
     (hel-test-expect "Cix<escape>" "x¦foo\nx|bar")
-    (hel-test-expect "u" "¦foo\n|bar")))
+    (hel-test-expect "u" "¦foo\n|bar")
+    (hel-test-redisplay)
+    (should (equal (hel-test-drawn-secondary-cursors)
+                   '((1 2 hel-normal-state-secondary-cursor nil))))))
 
 (ert-deftest hel-behaviour-cursors-unknown-command-needs-a-choice ()
   "A command that Hel does not know asks once whether to run for all cursors.
@@ -1426,24 +2164,24 @@ In this test the question is the guard of the test setup, which fails on it."
   ("^foo| bar" "/bar RET" "foo ^bar|"))
 
 (hel-test-table search-next
-  ("|a a a a" "/a RET n" "a ^a| a a")
-  ("|a a a a" "/a RET nn" "a a ^a| a")
-  ("|a a a a" "/a RET 2n" "a a ^a| a")
-  ("|a a a a" "/a RET nnN" "a ^a| a a")
+  ("|a a a a" "/a RET n" "a |a a a")
+  ("|a a a a" "/a RET nn" "a a |a a")
+  ("|a a a a" "/a RET 2n" "a a |a a")
+  ("|a a a a" "/a RET nnN" "a |a a a")
   ;; `n' wraps around the buffer.
-  ("|a b a" "/a RET nn" "^a| b a")
-  ("|a b a" "/a RET N" "a b ^a|")
+  ("|a b a" "/a RET nn" "|a b a")
+  ("|a b a" "/a RET N" "a b |a")
   ;; After `?' the keys `n' and `N' are swapped.
-  ("a b a c a|" "?a RET" "a b a c ^a|")
-  ("a b a c a|" "?a RET n" "a b ^a| c a")
-  ("a b a c a|" "?a RET nn" "^a| b a c a")
-  ("a b a c a|" "?a RET nN" "a b a c ^a|")
+  ("a b a c a|" "?a RET" "a b a c |a")
+  ("a b a c a|" "?a RET n" "a b |a c a")
+  ("a b a c a|" "?a RET nn" "|a b a c a")
+  ("a b a c a|" "?a RET nN" "a b a c |a")
   ;; After another command `n' goes forward from the cursor.
-  ("a b a c a|" "?a RET hn" "a b a c ^a|")
-  ("|x a b a" "/a RET lln" "x a b ^a|")
+  ("a b a c a|" "?a RET hn" "a b a c |a")
+  ("|x a b a" "/a RET lln" "x a b |a")
   ;; With `v' `n' adds a cursor at each match.
-  ("|a b a c a" "/a RET vn" "¬a¦ b ^a| c a")
-  ("|a b a c a" "/a RET vnn" "¬a¦ b ¬a¦ c ^a|")
+  ("|a b a c a" "/a RET vn" "¦a b |a c a")
+  ("|a b a c a" "/a RET vnn" "¦a b ¦a c |a")
   ;; An empty register is an error.
   ("fo|o" "n" "fo|o" :error "Register / is empty")
   ("fo|o" "N" "fo|o" :error "Register / is empty"))
@@ -1464,9 +2202,11 @@ In this test the question is the guard of the test setup, which fails on it."
   ("^foo bar| baz bar foo" "s\\w+ RET*,n" "foo ^bar| baz bar foo")
   ("^foo bar| baz bar foo" "s\\w+ RET*,nn" "foo bar baz ^bar| foo")
   ("^foo bar| baz bar foo" "s\\w+ RET*,nnn" "foo bar baz bar ^foo|")
-  ;; Without a selection nothing happens.
+  ;; One character, such as a bare cursor, gives no pattern.
   ("fo|o" "*" "fo|o")
-  ("fo|o" "*n" "fo|o" :error "Register / is empty"))
+  ("fo|o" "*n" "fo|o" :error "Register / is empty")
+  ("f^o|o" "*n" "f|oo" :error "Register / is empty")
+  ("f^o|o" "M-*n" "f|oo" :error "Register / is empty"))
 
 (ert-deftest hel-behaviour-search-register ()
   "`*' and `/' fill the `/' register, so that `n' works in any buffer."
@@ -1479,10 +2219,10 @@ In this test the question is the guard of the test setup, which fails on it."
 (ert-deftest hel-behaviour-search-esc-keeps-pattern ()
   "`Esc' drops the selection and the highlights, and `n' still works."
   (hel-test-with 'text-mode "|a b a b"
-    (hel-test-expect "/b RET" "a ^b| a b")
-    (hel-test-expect "<escape>" "a b| a b")
-    (hel-test-expect "<escape>" "a b| a b")
-    (hel-test-expect "n" "a b a ^b|")))
+    (hel-test-expect "/b RET" "a |b a b")
+    (hel-test-expect "<escape>" "a |b a b")
+    (hel-test-expect "<escape>" "a |b a b")
+    (hel-test-expect "n" "a b a |b")))
 
 (ert-deftest hel-behaviour-search-highlights ()
   "A search highlights its matches, and the second `Esc' removes them."
@@ -1508,17 +2248,17 @@ In this test the question is the guard of the test setup, which fails on it."
 (hel-test-table jump
   ("a|b\nc\nd" "C-sjC-o" "a|b\nc\nd")
   ("a|b\nc\nd" "ggC-o" "a|b\nc\nd")
-  ("a|b\nc\nd" "%C-o" "a|b\nc\nd")
+  ("a|b\nc\nd\n" "%C-o" "a|b\nc\nd\n")
   ;; `C-o' drops the selection.
-  ("a|b\nc\nd" "C-s%C-o" "a|b\nc\nd")
+  ("a|b\nc\nd\n" "C-s%C-o" "a|b\nc\nd\n")
   ;; An empty mark ring: nothing happens.
   ("a|b" "C-o" "a|b")
   ("a|b" "C-<i>" "a|b")
   ;; Paragraph motions and searches push the position.
   ("|a\n\nb\n\nc\n" "}C-o" "|a\n\nb\n\nc\n")
-  ("|a b" "/b RET" "a ^b|")
+  ("|a b" "/b RET" "a |b")
   ;; With `v' a jump back extends the selection.
-  ("a|b\nc\nd" "C-sjvC-o" "a|b\nc^\nd"))
+  ("a|b\nc\nd" "C-sjvC-o" "a|b\nc\n^d"))
 
 (ert-deftest hel-behaviour-jump-walk-over-the-ring ()
   "`C-o' goes to older positions and `C-<i>' to newer ones."
@@ -1531,7 +2271,7 @@ In this test the question is the guard of the test setup, which fails on it."
     (hel-test-expect "C-<i>" "a\nb\nc\nd\n|e")))
 
 (ert-deftest hel-behaviour-jump-global-ring ()
-  "`C-S-o' goes back to another buffer."
+  "`C-S-o' and `C-S-i' go to the position saved in another buffer."
   (let ((other (generate-new-buffer "*hel-test-other*")))
     (unwind-protect
         (hel-test-with 'text-mode "a|b\nc"
@@ -1544,7 +2284,31 @@ In this test the question is the guard of the test setup, which fails on it."
             (goto-char 3)
             (hel-test-press! "gg")
             (hel-test-press! "C-S-o")
-            (should (eq (current-buffer) first))))
+            (should (equal (list (current-buffer) (point))
+                           (list first 2)))
+            (hel-test-press! "C-S-i")
+            (should (equal (list (current-buffer) (point))
+                           (list other 3)))))
+      (kill-buffer other))))
+
+(ert-deftest hel-behaviour-jump-global-ring-removes-cursors ()
+  "`C-S-o' removes the secondary cursors."
+  (let ((other (generate-new-buffer "*hel-test-other*")))
+    (unwind-protect
+        (hel-test-with 'text-mode "a|b\nc"
+          (let ((first (current-buffer)))
+            (hel-test-press! "G")
+            (with-current-buffer other
+              (text-mode)
+              (insert "foo\nbar\n"))
+            (switch-to-buffer other)
+            (hel-test-press! "gg")
+            (hel-test-add-secondary-cursor 6 5)
+            (hel-test-press! "C-S-o")
+            (should (equal (list (current-buffer) (point))
+                           (list first 2)))
+            (should-not (with-current-buffer other
+                          (hel-all-secondary-cursors)))))
       (kill-buffer other))))
 
 ;;; Scrolling
@@ -1749,6 +2513,7 @@ In this test the question is the guard of the test setup, which fails on it."
 
 (hel-test-table narrow
   ("foo| bar" "zn" "foo| bar")
+  ("f^o|o bar" "zn" "f|oo bar")
   ("foo| bar" "zw" "foo| bar" :error "narrowed"))
 
 ;;; Emacs state
@@ -1768,7 +2533,7 @@ In this test the question is the guard of the test setup, which fails on it."
       (hel-test-press! "i")
       (should (eq (hel-test-state) 'normal))
       (hel-test-press! "w")
-      (should (equal (hel-test-render) "fo^o|"))
+      (should (equal (hel-test-render) "fo|o"))
       (hel-test-press! keys)
       (should (eq (hel-test-state) 'emacs))
       (should-not (use-region-p)))))
@@ -1793,21 +2558,86 @@ In this test the question is the guard of the test setup, which fails on it."
       (emacs-lisp-mode))
     (should (eq (hel-test-state) 'normal))))
 
+(ert-deftest hel-behaviour-major-mode-change-reinitializes-local-setup ()
+  "Section Mode lifecycle: changing major mode releases and rebuilds setup."
+  (-each '(text-mode emacs-lisp-mode)
+    (lambda (mode)
+      (hel-test-with 'text-mode "|(abc) def"
+        (let ((table hel--cursors-table)
+              (cursor (hel-test-add-secondary-cursor 7)))
+          ;; Initializing an enabled buffer must not replace its resources.
+          (hel--initialize)
+          (should (eq table hel--cursors-table))
+          (let ((point-overlay (overlay-get cursor 'point))
+                (mark-overlay (overlay-get cursor 'mark)))
+            (funcall mode)
+            (should hel-local-mode)
+            (should-not (eq table hel--cursors-table))
+            (should-not (overlay-buffer cursor))
+            (should-not (overlay-buffer point-overlay))
+            (should-not (overlay-buffer mark-overlay))
+            (should-not (hel-any-secondary-cursors-p))
+            (should-not hel-multiple-cursors-mode))
+          (should (local-variable-p 'show-paren-data-function))
+          (should (eq show-paren-data-function #'hel--show-paren-data))
+          (-each '((change-major-mode-hook . hel--disable-before-major-mode-change)
+                   (pre-command-hook . hel--pre-command-hook)
+                   (post-command-hook . hel--post-command-hook)
+                   (prefix-command-preserve-state-hook . hel--preserve-prefix-map)
+                   (after-revert-hook . hel-disable-multiple-cursors-mode)
+                   (input-method-activate-hook . hel-activate-input-method)
+                   (input-method-deactivate-hook . hel-deactivate-input-method))
+            (-lambda ((hook . function))
+              (should (memq function (symbol-value hook)))))
+          (hel-local-mode -1)
+          (should-not (memq #'hel--disable-before-major-mode-change
+                            change-major-mode-hook)))))))
+
+(ert-deftest hel-behaviour-major-mode-change-preserves-input-method ()
+  "Section Mode lifecycle: teardown restores the input method before setup."
+  (hel-test-with 'text-mode "|abc"
+    (activate-input-method "latin-postfix")
+    (should (equal hel-input-method "latin-postfix"))
+    (should-not current-input-method)
+    (emacs-lisp-mode)
+    (should (equal hel-input-method "latin-postfix"))
+    (should-not current-input-method)
+    (hel-insert-state 1)
+    (should (equal current-input-method "latin-postfix"))))
+
+(ert-deftest hel-behaviour-major-mode-change-disables-local-only-mode ()
+  "Section Mode lifecycle: local-only activation ends at a major-mode change."
+  (unwind-protect
+      (progn
+        (hel-mode -1)
+        (hel-test-with 'text-mode "|abc def"
+          (hel-local-mode 1)
+          (let ((cursor (hel-test-add-secondary-cursor 5)))
+            (emacs-lisp-mode)
+            (should-not hel-local-mode)
+            (should-not hel-state)
+            (should-not (overlay-buffer cursor))
+            (should-not (memq #'hel--pre-command-hook pre-command-hook))
+            (should-not (memq #'hel--post-command-hook post-command-hook))
+            (should-not (local-variable-p 'show-paren-data-function)))))
+    (hel-mode 1)))
+
 ;;; Counts and the universal argument
 
 (hel-test-table count
-  ("|a b c d e f" "M-uw" "^a b c d |e f")
+  ("|aa b c d e f" "M-uw" "^aa b c d |e f")
   ("|abcdef" "M-ul" "abcd|ef")
   ("|abcdefghijkl" "12l" "abcdefghijkl|")
-  ("|abc" "2D" "|c")
-  ("ab|c" "2d" "|c")
+  ;; `d' and `D' act on the selection and take no count.
+  ("|abc" "2D" "|bc")
+  ("ab|c" "2d" "ab|")
   ("|a\nb\nc\nd\n" "2j" "a\nb\n|c\nd\n")
   ("a\nb\nc\n|d\n" "2k" "a\n|b\nc\nd\n")
-  ("|a b a b a" "/a RET 2n" "a b a b ^a|")
+  ("|a b a b a" "/a RET 2n" "a b a b |a")
   ("|a\nb\nc\nd\n" "2C" "¦a\n¦b\n|c\nd\n")
-  ("|a b" "1w" "^a |b")
+  ("|aa b" "1w" "^aa |b")
   ;; Brackets take no count.
-  ("(a) (b|) (c)" "2mi(" "(a) (^b|) (c)")
+  ("(a) (b|) (c)" "2mi(" "(a) (|b) (c)")
   ;; A negative count reverses a character or a line motion.
   ("foo |bar" "-l" "foo| bar")
   ("foo |bar" "-h" "foo b|ar")
@@ -1822,13 +2652,13 @@ In this test the question is the guard of the test setup, which fails on it."
   ("|" "e" "|")
   ("|" "x" "|")
   ("|" "%" "|")
-  ("|" "miw" "|")
-  ("|" "mip" "|")
+  ("|" "miw" "|" :error "No word here")
+  ("|" "mip" "|" :error "No paragraph here")
   ("|" "mm" "|")
   ("|" "gg" "|")
   ("|" "G" "|")
-  ("|" "d" "|" :error "Beginning of buffer")
-  ("|" "D" "|" :error "End of buffer")
+  ("|" "d" "|")
+  ("|" "D" "|")
   ("|" "p" "|" :error "Kill ring is empty")
   ("|" "i" "|" :state insert)
   ("|" "o" "\n|" :state insert))
@@ -1836,10 +2666,12 @@ In this test the question is the guard of the test setup, which fails on it."
 ;;; The end of the buffer
 
 (hel-test-table buffer-end
-  ("foo|" "~" "foo|" :error "End of buffer")
-  ("foo|" "gU" "foo|" :error "End of buffer")
-  ("foo|" "`" "foo|" :error "End of buffer")
-  ("|fo" "~~" "FO|"))
+  ;; The selection is empty at the end of the buffer, so the case commands
+  ;; change nothing there.  After `h' they change the last character.
+  ("foo|" "~" "foo|")
+  ("foo|" "gU" "foo|")
+  ("foo|" "`" "foo|")
+  ("foo|" "h~" "fo|O"))
 
 ;;; Read-only buffers
 
@@ -1872,5 +2704,167 @@ In this test the question is the guard of the test setup, which fails on it."
       (hel-test-press keys)
       (should (equal (hel-test-render) "fo|o"))
       (should (eq (hel-test-state) 'normal)))))
+
+;;; The law of the selection
+;;
+;; A bare cursor is a selection of one character, and the user cannot tell
+;; it from an active region over the same character.  So each key below
+;; must give one result on the three stored forms of one character: the
+;; same text, selections, state, kill ring and search.  The empty line is
+;; the exception: there an active region is the line selection, which the
+;; user sees, so its two forms must agree with each other, and not with
+;; the bare cursor.
+
+(defun hel-behaviour--forms (template)
+  "Return the three stored forms of one character in TEMPLATE.
+TEMPLATE marks the cursor character with # before it."
+  (let* ((i (string-search "#" template))
+         (before (substring template 0 i))
+         (char (substring template (1+ i) (+ i 2)))
+         (after (substring template (+ i 2))))
+    (list (concat before "|" char after)
+          (concat before "^" char "|" after)
+          (concat before "|" char "^" after))))
+
+(defun hel-behaviour--observe (failure)
+  "Return what the user sees after the keys, and their FAILURE."
+  (list :text (buffer-string)
+        :selections (-map #'cdr (hel-selections))
+        :state (hel-test-state)
+        :kill (car kill-ring)
+        :search (and hel-search--session t)
+        :failure (car-safe failure)))
+
+(defun hel-behaviour--search (regexp)
+  "Search REGEXP with `/', then give the selection back its stored form."
+  (let ((point (point))
+        (mark (mark t))
+        (active (region-active-p)))
+    (hel-test-press! (concat "/" regexp " RET"))
+    (goto-char point)
+    (if active
+        (progn (set-mark mark) (activate-mark))
+      (deactivate-mark))))
+
+(defmacro hel-behaviour-law (name template keys &optional before)
+  "Define a test that KEYS give one result on the three forms of TEMPLATE.
+BEFORE is a function that runs before the keys."
+  `(ert-deftest ,(intern (format "hel-behaviour-law-%s" name)) ()
+     ,(format "%s on the three forms of one character in %S." keys template)
+     (-let [(bare forward backward)
+            (-map (lambda (input)
+                    (hel-test-with 'text-mode input
+                      (setq kill-ring (list "KILL")
+                            kill-ring-yank-pointer kill-ring)
+                      (when ,before (funcall ,before))
+                      (hel-behaviour--observe (hel-test-press ,keys))))
+                  (hel-behaviour--forms ,template))]
+       (should (equal forward bare))
+       (should (equal backward bare)))))
+
+(defun hel-behaviour--search-o ()
+  (hel-behaviour--search "o"))
+
+(hel-behaviour-law d "fo#o bar" "d")
+(hel-behaviour-law D "fo#o bar" "D")
+(hel-behaviour-law d-at-start "#foo" "d")
+(hel-behaviour-law c "fo#o bar" "c")
+(hel-behaviour-law c-typed "fo#o bar" "cx<escape>")
+(hel-behaviour-law i-typed "fo#o bar" "ix<escape>")
+(hel-behaviour-law i-nothing-typed "fo#o bar" "i<escape>")
+(hel-behaviour-law a-typed "fo#o bar" "ax<escape>")
+(hel-behaviour-law a-nothing-typed "fo#o bar" "a<escape>")
+(hel-behaviour-law y "fo#o bar" "y")
+(hel-behaviour-law star "fo#o bar foo" "*n")
+(hel-behaviour-law meta-star "fo#o bar foo" "M-*n")
+(hel-behaviour-law f "#foo boo" "f o")
+(hel-behaviour-law t "#foo boo" "t o")
+(hel-behaviour-law F "foo bo#o" "F f")
+(hel-behaviour-law T "foo bo#o" "T f")
+(hel-behaviour-law f-head "#aoo bar" "f a")
+(hel-behaviour-law semicolon "fo#o boo" ";" #'hel-behaviour--search-o)
+(hel-behaviour-law meta-semicolon "fo#o bar" "M-; v l")
+(hel-behaviour-law underscore "foo# bar" "_")
+(hel-behaviour-law rotate "f#oo\nbar" "C M-)")
+(hel-behaviour-law select-in "f#oo\nbar" "s")
+(hel-behaviour-law paste-on-newline "foo#\nbar" "p")
+(hel-behaviour-law paste-before "fo#o bar" "P")
+(hel-behaviour-law paste-after "fo#o bar" "p")
+(hel-behaviour-law replace "fo#o bar" "R")
+(hel-behaviour-law merge "f#oo\nbar\nbaz" "C C M--")
+(hel-behaviour-law search-next "fo#o oo" "n" #'hel-behaviour--search-o)
+(hel-behaviour-law search-previous "foo o#o" "N" #'hel-behaviour--search-o)
+(hel-behaviour-law extend "fo#o bar" "v l l")
+(hel-behaviour-law extend-back "fo#o bar" "v h h")
+(hel-behaviour-law right "fo#o bar" "l")
+(hel-behaviour-law left "fo#o bar" "h")
+(hel-behaviour-law down "fo#o\nbar" "j")
+(hel-behaviour-law line "fo#o\nbar" "x")
+(hel-behaviour-law replace-char "fo#o bar" "r z")
+(hel-behaviour-law case "fo#o bar" "~")
+(hel-behaviour-law join "fo#o\nbar" "J")
+(hel-behaviour-law next-line-extend "a\nb#\nc\nd\n" "v j")
+(hel-behaviour-law previous-line-extend "a\nb\nc#\nd\n" "v k")
+
+(ert-deftest hel-behaviour-law-of-the-line-selection ()
+  "Each key gives one result on the two forms of a selected empty line.
+The forms are the active regions over the newline, with point before it
+and after it.  The second buffer has lines on both sides that a count
+can reach."
+  (dolist (forms '(("a\n|\n^b\n" "a\n^\n|b\n")
+                   ("a\nb\n|\n^c\nd\ne\n" "a\nb\n^\n|c\nd\ne\n")))
+    (dolist (keys '("p" "P" "R" "x" "X" "ms(" "c<escape>" "o<escape>"
+                    "O<escape>" "d" "y" "] SPC" "[ SPC" ">" "<" "J" "v j"
+                    "v k" "v w" "v b" "v e" "u" "2x" "2X" "x X"))
+      (-let [(backward forward)
+             (-map (lambda (input)
+                     (hel-test-with 'text-mode input
+                       (setq kill-ring (list "KILL")
+                             kill-ring-yank-pointer kill-ring)
+                       (hel-behaviour--observe (hel-test-press keys))))
+                   forms)]
+        (should (equal (list forms keys forward)
+                       (list forms keys backward)))))))
+(hel-behaviour-law join-on-newline "foo#\nbar" "J")
+(hel-behaviour-law indent-on-newline "foo#\nbar" ">")
+(hel-behaviour-law dedent-on-newline "  foo#\nbar" "<")
+(hel-behaviour-law dedent-twice "  f#oo\nbar" "2<")
+(hel-behaviour-law open-below "fo#o\nbar" "o<escape>")
+(hel-behaviour-law undo "fo#o bar" "d u")
+(hel-behaviour-law copy-cursor "f#oo\nbar" "C")
+
+;; The line of a selection ends at the line of its last character, so
+;; a newline at the end of a selection does not take the next line in.
+(hel-test-table lines-of-selection
+  ("f^oo\n|bar" "x" "|foo\n^bar")
+  ("  f^oo\n|bar" ">" "   f^oo\n|bar")
+  ("  f^oo\n|bar" "J" "  f^oo| bar")
+  ("  foo|\nbar" "2<" "foo|\nbar"))
+
+(ert-deftest hel-behaviour-law-semicolon-stops-search ()
+  "`;' on one character stops the search; on a longer one it collapses."
+  (dolist (input '("fo|o boo" "fo^o| boo" "fo|o^ boo"))
+    (hel-test-with 'text-mode input
+      (hel-behaviour--search "o")
+      (hel-test-press! ";")
+      (should-not hel-search--session)))
+  (hel-test-with 'text-mode "^foo| boo"
+    (hel-behaviour--search "o")
+    (hel-test-press! ";")
+    (should hel-search--session)
+    (should (equal (hel-selection) '((3 . 4) nil)))))
+
+(ert-deftest hel-behaviour-law-default-direction ()
+  "One character gives the new selection the default direction: forward."
+  (dolist (input '("fo|o oo" "fo^o| oo" "fo|o^ oo"))
+    (hel-test-with 'text-mode input
+      (hel-behaviour--search "oo")
+      (hel-test-press! "n")
+      (should (equal (hel-selection) '((5 . 7) 1)))))
+  (dolist (input '("fo|o bar" "fo^o| bar" "fo|o^ bar"))
+    (hel-test-with 'text-mode input
+      (setq kill-ring (list "XY") kill-ring-yank-pointer kill-ring)
+      (hel-test-press! "R")
+      (should (equal (hel-selection) '((3 . 5) 1))))))
 
 ;;; hel-behaviour-tests.el ends here

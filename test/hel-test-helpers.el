@@ -15,16 +15,21 @@
 ;; Notation of a marked text:
 ;;
 ;;   |   main cursor (point)
-;;   ^   the other end of the main selection (mark); it is shown only while
-;;       the selection is active and not empty
+;;   ^   the other end of the main selection (mark); it is shown only when
+;;       the selection is not a bare cursor
 ;;   ¦   point of a secondary cursor
 ;;   ¬   the other end of the selection of a secondary cursor
+;;
+;; `hel-test-render' shows the selection value, not how Emacs stores it.
+;; A bare cursor is `|' before its cursor character, also when Emacs keeps
+;; an active region over that character.  The line selection of an empty
+;; line is not a bare cursor: "a\n|\n^b".
 ;;
 ;; A literal `|' or `^' in the text is written twice.  An input text marks
 ;; only the main cursor; `hel-test-render' shows all of them.
 ;;
-;; All access to the internals of Hel is in the section "Reading the state
-;; of Hel".  Adapt the functions of that section when the internals change.
+;; The section "Reading the state of Hel" holds the readers and drawing
+;; helpers that several suites use.
 ;;
 ;;; Code:
 
@@ -41,36 +46,97 @@
   "Return the current Hel state: `normal', `insert' or `emacs'."
   hel-state)
 
-(defun hel-test-fake-cursors ()
+(defun hel-test-add-secondary-cursor (point &optional mark)
+  "Create a secondary cursor with POINT and MARK, and return it.
+MARK nil means POINT.  The region of the cursor is active when
+`mark-active' is non-nil.  A secondary cursor copies the cursor of
+Emacs, so Emacs stands at POINT and MARK for a moment.  This makes any
+state, also one that no command leaves, such as a far inactive mark."
+  (let ((active mark-active))
+    (hel-save-main-cursor
+      (goto-char point)
+      (set-marker (mark-marker) (or mark point))
+      (setq mark-active active)
+      (hel-create-secondary-selection))))
+
+(defun hel-test-secondary-cursors ()
   "Return the secondary cursors as a list of (POINT . MARK), sorted by POINT.
-MARK is nil when the cursor has no selection, or its selection is empty."
+The list shows the selection value of each cursor, not how Emacs stores
+it.  A bare cursor is (BEGIN . nil), at the start of its cursor
+character.  Any other selection gives point and the mark."
   (sort (mapcar (lambda (cursor)
-                  (let ((point (marker-position (overlay-get cursor 'point)))
-                        (mark (and (overlay-get cursor 'mark-active)
-                                   (marker-position (overlay-get cursor 'mark)))))
-                    (cons point (unless (eql point mark) mark))))
-                (hel-all-fake-cursors))
+                  (-let [(_id . selection) (hel--secondary-cursor-value cursor)]
+                    (if (hel-bare-cursor-p selection)
+                        (list (car (car selection)))
+                      (cons (hel--secondary-cursor-point cursor)
+                            (hel--secondary-cursor-mark cursor)))))
+                (hel-all-secondary-cursors))
         (lambda (a b) (< (car a) (car b)))))
 
 (defun hel-test-selection ()
-  "Return the text of the main selection, or nil when there is none."
-  (and (use-region-p)
-       (buffer-substring-no-properties (region-beginning) (region-end))))
+  "Return the text of the main selection.
+The text of a bare cursor is its cursor character."
+  (-let [(begin . end) (hel-selection-bounds)]
+    (buffer-substring-no-properties begin end)))
 
 (defun hel-test-selections ()
   "Return the selected text of every cursor, in buffer order.
-A cursor without a selection gives the empty string."
-  (let ((all (cons (if (use-region-p)
-                       (cons (region-beginning) (hel-test-selection))
-                     (cons (point) ""))
+The text of a bare cursor is its cursor character."
+  (mapcar (-lambda ((_id (begin . end)))
+            (buffer-substring-no-properties begin end))
+          (hel-selections)))
+
+(defun hel-test-cursor-chars ()
+  "Return the selection of every cursor as (TEXT DIRECTION), in buffer order.
+The selection is the one that `hel-selection' reads, so at a cursor without
+an active region TEXT is its cursor character.  DIRECTION is 1 when point
+is at the end of TEXT and -1 when it is at the beginning, and nil when
+TEXT has at most one character."
+  (let ((all (cons (cons (point) (hel-selection))
                    (mapcar (lambda (cursor)
-                             (let ((point (marker-position (overlay-get cursor 'point)))
-                                   (mark (marker-position (overlay-get cursor 'mark))))
-                               (cons (min point mark)
-                                     (buffer-substring-no-properties
-                                      (min point mark) (max point mark)))))
-                           (hel-all-fake-cursors)))))
-    (mapcar #'cdr (sort all (lambda (a b) (< (car a) (car b)))))))
+                             (let ((point (hel--secondary-cursor-point cursor)))
+                               (cons point
+                                     (hel--selection-from
+                                      point
+                                      (hel--secondary-cursor-mark cursor)
+                                      (overlay-get cursor 'mark-active)))))
+                           (hel-all-secondary-cursors)))))
+    (mapcar (pcase-lambda (`(,_ (,begin . ,end) ,dir . ,_))
+              (list (buffer-substring-no-properties begin end) dir))
+            (sort all (lambda (a b) (< (car a) (car b)))))))
+
+;; The drawing of the cursors.
+
+(defun hel-test-redisplay ()
+  "Redisplay every window.
+Batch Emacs does no redisplay, so there the function only calls
+`pre-redisplay-function', as redisplay does before it draws."
+  (if noninteractive
+      (funcall pre-redisplay-function t)
+    (force-window-update)
+    (redisplay t)))
+
+(defun hel-test--drawing (overlay)
+  "Return what OVERLAY draws as (BEGIN END FACE CELL), or nil when hidden.
+CELL is the face of the cell that the overlay draws after its text, or
+nil when it draws no cell."
+  (when (and overlay (overlay-buffer overlay))
+    (list (overlay-start overlay)
+          (overlay-end overlay)
+          (overlay-get overlay 'face)
+          (-some->> (overlay-get overlay 'after-string)
+            (get-text-property 0 'face)))))
+
+(defun hel-test-drawn-cursor-char (&optional window)
+  "Return the cursor character that WINDOW shows, as `hel-test--drawing' does.
+WINDOW is the selected window by default."
+  (hel-test--drawing (alist-get (or window (selected-window))
+                                hel--main-cursor-overlays)))
+
+(defun hel-test-drawn-secondary-cursors ()
+  "Return the drawing of every secondary cursor, as `hel-test--drawing' does.
+The list is in buffer order."
+  (mapcar #'hel-test--drawing (hel-all-secondary-cursors t)))
 
 ;;; Marked text
 
@@ -116,10 +182,13 @@ share, each with the cursor at another place."
 (defun hel-test-render ()
   "Return the accessible text of the buffer as a marked text."
   (let (marks)
-    (push (cons (point) ?|) marks)
-    (when (use-region-p)
+    ;; The marks show the selection value, not how Emacs stores it: a bare
+    ;; cursor is `|' at the start of its cursor character.
+    (if (hel-bare-cursor-p)
+        (push (cons (car (hel-selection-bounds)) ?|) marks)
+      (push (cons (point) ?|) marks)
       (push (cons (mark) ?^) marks))
-    (pcase-dolist (`(,point . ,mark) (hel-test-fake-cursors))
+    (pcase-dolist (`(,point . ,mark) (hel-test-secondary-cursors))
       (push (cons point ?¦) marks)
       (when mark (push (cons mark ?¬) marks)))
     (let* ((order '(?¦ ?| ?¬ ?^))
@@ -199,12 +268,20 @@ afterwards.  A tree-sitter MODE without its grammar skips the test."
   (declare (indent 2) (debug t))
   `(hel-test-call-with-buffer ,mode ,input (lambda () ,@body)))
 
+(defun hel-test-split-window ()
+  "Split the selected window to the right and return the second window.
+The first window stays selected and owns the selection of the buffer."
+  ;; Run the command hooks before splitting so the first window owns the
+  ;; selection that the second window inherits.
+  (hel-test-press! "")
+  (split-window-right))
+
 (defun hel-test-goto (needle)
-  "Drop the selection and move point to the start of the first NEEDLE."
-  (deactivate-mark)
+  "Drop the selection and move point to the start of the first NEEDLE.
+The cursor character is the first character of NEEDLE."
   (goto-char (point-min))
   (search-forward needle)
-  (goto-char (match-beginning 0)))
+  (hel-set-cursor (match-beginning 0)))
 
 (defun hel-test-select (needle)
   "Select the first NEEDLE, with point at its end."
@@ -218,7 +295,8 @@ afterwards.  A tree-sitter MODE without its grammar skips the test."
   "Run COMMAND with COUNT for every cursor, as the command loop would."
   (let ((current-prefix-arg count)
         (this-command command))
-    (hel-execute-command-for-all-cursors command))
+    (hel--execute-command-for-all-cursors command))
+  (when deactivate-mark (deactivate-mark))
   (setq last-command command))
 
 (defun hel-test-steps (command n &optional count)
@@ -260,10 +338,12 @@ This command is transparent for the next command, which sees the same
 (defun hel-test--keys (keys)
   "Return the events of KEYS as a vector.
 KEYS is a string of plain characters mixed with key names, and spaces between
-them have no meaning: \"miw\", \"vll<escape>w\", \"M-;vl\", \"]SPC\", \"C-<i>\"."
+them have no meaning: \"miw\", \"vll<escape>w\", \"M-;vl\", \"]SPC\", \"C-<i>\",
+\"C-SPC\"."
   (let ((pos 0)
         (token (rx (or (seq (* (any "CMS") "-") "<" (+ (not (any "> "))) ">")
-                       "RET" "SPC" "DEL" "TAB" "ESC"
+                       (seq (* (any "CMS") "-")
+                            (or "RET" "SPC" "DEL" "TAB" "ESC"))
                        (seq (+ (any "CMS") "-") anychar)
                        anychar)))
         (events []))
@@ -288,8 +368,15 @@ Return nil on success, and the message of an error that stopped the keys."
   (let ((failure (condition-case err
                      (progn (execute-kbd-macro (vconcat (hel-test--keys keys) [f35]))
                             nil)
-                   (error (error-message-string err))
-                   (quit "Quit"))))
+                   ;; The macro runner propagates failures instead of calling
+                   ;; `command-error-function'. Report them as the ordinary
+                   ;; command loop does before post-command processing resumes.
+                   (error
+                    (hel--record-main-cursor-error err nil nil)
+                    (error-message-string err))
+                   (quit
+                    (hel--record-main-cursor-error '(quit) nil nil)
+                    "Quit"))))
     (when hel-test--unexpected-prompts
       (ert-fail (list "Keys caused a prompt" keys hel-test--unexpected-prompts)))
     (when hel-test--end-in-minibuffer

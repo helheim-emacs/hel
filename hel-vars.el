@@ -4,7 +4,7 @@
 ;;
 ;; Author: Yuriy Artemyev <anuvyklack@gmail.com>
 ;; Maintainer: Yuriy Artemyev <anuvyklack@gmail.com>
-;; Version: 0.13.0
+;; Version: 2.0.0
 ;; Homepage: https://github.com/helheim-emacs/hel
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;
@@ -51,16 +51,35 @@ buffer local variable."
 
 ;;; Appearence
 
-(defcustom hel-match-fake-cursor-style t
-  "If non-nil, attempt to match the `cursor-type' that the user has selected.
-We only can match `bar' and `box' types.
-If nil, the `box' cursor type will be used for all fake cursors."
-  :type 'boolean
+(defcustom hel-cursor-type 'helix
+  "How the main cursor looks in Normal state.
+Normal state draws every cursor as a box over its character. The value
+is one of:
+
+- `helix'   Cursor match the one in Helix.
+
+- `hybrid'  The cursor of Emacs is a bar at point with the color of the
+          main cursor.  A bare cursor also has a box with the face
+          `hel-cursor-highlight', which shows the one character that it
+          selects.  Any other selection is shown by the region alone.
+          The bar shows where Emacs commands act, and it keeps its width with
+          a proportional font, where the width of a box changes from character
+          to character.
+
+A text terminal always shows its own cursor at point, so there the
+terminal cursor takes the place of the bar."
+  :type '(choice (const :tag "Helix: a box" helix)
+                 (const :tag "Hybrid: a bar at point" hybrid))
   :group 'hel)
 
-(defcustom hel-bar-fake-cursor ?\u2000
-  "Character used as the fake cursor when `cursor-type' is `bar'
-and `hel-match-fake-cursor-style' is non-nil.
+(defcustom hel-cursor-newline-string "↵"
+  "String with character shown in a box cursor when on a newline character."
+  :type 'string
+  :group 'hel)
+
+(defcustom hel-bar-secondary-cursor ?\u2000
+  "Character that shows a secondary cursor as a bar.
+Secondary cursors are bars in Insert state on a graphic display.
 
 The value must be either a character or a single-character string,
 representing a narrow space. Recommended candidates are:
@@ -73,9 +92,8 @@ The appearance depends heavily on:
 2. The font Emacs selects for this narrow space — it should be
    a variable-pitch font. Use `describe-char' to verify the chosen font.
 
-Note: This all is a hack since Emacs can't render two characters in one
-cell. The bar fake cursor character is virtually inserted between cells,
-shifting subsequent content to the right."
+Emacs cannot draw two characters in one cell, so the bar character is
+shown between two cells and moves the rest of the line to the right."
   :type '(set character string)
   :group 'hel
   :set (lambda (symbol value)
@@ -86,51 +104,15 @@ shifting subsequent content to the right."
                                    (t
                                     (char-to-string ?\u2000))))))
 
-(let ((type '(choice (const :tag "Frame default" t) (const :tag "Filled box" box)
-                     (cons :tag "Box with specified size" (const box) integer)
-                     (const :tag "Hollow cursor" hollow) (const :tag "Vertical bar" bar)
-                     (cons :tag "Vertical bar with specified height" (const bar) integer)
-                     (const :tag "Horizontal bar" hbar)
-                     (cons :tag "Horizontal bar with specified width" (const hbar) integer)
-                     (const :tag "None " nil))))
-  (defcustom hel-normal-state-cursor-type 'bar
-    "`cursor-type' used when Hel is in Normal state."
-    :type type
-    :group 'hel
-    :set (lambda (symbol value)
-           (set-default symbol value)
-           (when (bound-and-true-p hel-state-properties)
-             (setcar (-> hel-state-properties
-                         (map-elt 'normal)
-                         (map-elt :cursor))
-                     value))))
-  (defcustom hel-insert-state-cursor-type 'box
-    "`cursor-type' used when Hel is in Insert state."
-    :type type
-    :group 'hel
-    :set (lambda (symbol value)
-           (set-default symbol value)
-           (when (bound-and-true-p hel-state-properties)
-             (setcar (-> hel-state-properties
-                         (map-elt 'insert)
-                         (map-elt :cursor))
-                     value))))
-  (defcustom hel-emacs-state-cursor-type '(hbar . 4)
-    "`cursor-type' used when Hel is in Emacs state."
-    :type type
-    :group 'hel
-    :set (lambda (symbol value)
-           (set-default symbol value)
-           (when (bound-and-true-p hel-state-properties)
-             (setcar (-> hel-state-properties
-                         (map-elt 'emacs)
-                         (map-elt :cursor))
-                     value)))))
-
 (defface hel-normal-state-main-cursor
-  `((t :background ,(face-background 'cursor)))
-  "The `:background' attribute of this face defines the color of the main cursor
-when Hel is in  Normal state. All other attributes are ignored."
+  `((t :background ,(face-background 'cursor)
+       :foreground ,(face-background 'default)))
+  "Face of the main cursor in Normal state.
+Hel draws this face over the character under the cursor.  Its background
+is the color of the cursor, and Hel keeps it equal to the cursor color
+of the theme.  Its foreground is the color of that character, and Hel
+keeps it equal to the background of the default face, so the character
+stays readable, as under the box cursor of Emacs."
   :group 'hel)
 
 (defface hel-insert-state-main-cursor
@@ -151,16 +133,34 @@ Hel is in Emacs state. All other attributes are ignored."
 (\"v\" key) is active."
   :group 'hel)
 
-(defface hel-normal-state-fake-cursor
-  '((t :foreground "black"
+(defface hel-normal-state-secondary-cursor
+  '((t :foreground "white"
        :background "#ea0064"))
-  "Face for fake cursors when Hel is in Normal state."
+  "Face for secondary cursors when Hel is in Normal state."
   :group 'hel)
 
-(defface hel-insert-state-fake-cursor
+(defface hel-insert-state-secondary-cursor
   '((t :foreground "white"
        :background "SkyBlue3"))
-  "Face for fake cursors when Hel is in Insert state."
+  "Face for secondary cursors when Hel is in Insert state."
+  :group 'hel)
+
+(defface hel-cursor-highlight
+  '((t :inherit region))
+  "Face of the box of a bare main cursor when `hel-cursor-type' is `hybrid'.
+The box covers the one character that the bare cursor selects, so by
+default it looks like the region."
+  :group 'hel)
+
+(defface hel-other-window-cursor
+  '((((class color) (min-colors 88) (background light))
+     :background "gray85")
+    (((class color) (min-colors 88) (background dark))
+     :background "gray30")
+    (t :inverse-video t))
+  "Face of the box of the main cursor in a window that is not selected.
+The selected window of a frame without focus uses it too.  The box only
+shows where point is in that window, so it has a faded colour of its own."
   :group 'hel)
 
 (defface hel-search-highlight '((t :inherit lazy-highlight))
@@ -311,16 +311,11 @@ The cursor is restored as soon as the scroll command finishes."
 To access help commands, use `F1' instead of `C-h'.
 AST stands for Abstract Syntax Tree.
 
-These commands are also bound to `M-i', `M-n', `M-p', `M-o' for compatibility
-with the Hel text editor.
+The keys select the previous sibling, shrink the selection, expand it, and
+select the next sibling. These commands are also bound to `M-p', `M-i',
+`M-o', `M-n', as in the Helix text editor.
 
 This variable must be set before Hel is loaded!"
-  :type 'boolean
-  :group 'hel)
-
-(defcustom hel-reactivate-selection-after-insert-state t
-  "When non-nil, the selection will be reactivated on exiting Insert state if it
-was active on entering it."
   :type 'boolean
   :group 'hel)
 
@@ -328,19 +323,6 @@ was active on entering it."
   "File to save users preferences which commands to execute for one cursor
 and which for all."
   :type 'file
-  :group 'hel)
-
-(defcustom hel-max-cursors-number nil
-  "Safety ceiling for the number of active cursors.
-If your Emacs slows down or freezes when using too many cursors,
-customize this value appropriately.
-
-Cursors will be added until this value is reached, at which point
-you can either temporarily override the value or abort the
-operation entirely.
-
-If this value is nil, there is no ceiling."
-  :type '(integer)
   :group 'hel)
 
 (defvar hel-minor-modes-incompatible-with-multiple-cursors
@@ -351,7 +333,6 @@ If this value is nil, there is no ceiling."
   "List of minor-modes that will be temporarily disabled while there are more
 then one cursor in the buffer.")
 
-;; TODO: add examples with `elisp-demos' package
 (defvar-local hel-surround-alist
   '((?\) :insert ("(" . ")")
          :remove ("(" . ")") :balanced t)
@@ -438,6 +419,7 @@ KEY is a character, SPEC is a plist with ideologically 2 group of keys:
               LEFT-START      LEFT-END         RIGHT-START       RIGHT-END
 
 See the default value for examples.")
+
 
 (defcustom hel-search-initial-delay 0.25
   "Seconds to wait before beginning to lazily highlight all matches.
@@ -545,11 +527,10 @@ use `hel-state-property' function.
 `:keymap'        Symbol `hel-STATE-state-map' with keymap in its variable cell
                that will be active while Hel is in STATE.
 
-`:cursor'        Cursor apperance when Hel is in STATE.
-               Can be a cursor type as per `cursor-type', a color string
-               as passed to `set-cursor-color', a zero-argument function for
-               changing the cursor, a list of all the above, or a symbol
-               with such list in its variable cell.
+`:main-cursor'   The face of the main cursor in STATE.
+
+`:secondary-cursor'
+               The face of the secondary cursors in STATE.
 
 `:input-method'  When non-nil Hell will activate the enabled input method
                in STATE.
@@ -565,16 +546,21 @@ use `hel-state-property' function.
 
 (hel-defvar-permanent-local hel-overriding-local-map nil)
 
-(hel-defvar-permanent-local hel-extending-selection nil
+(hel-defvar-permanent-local hel-extend-selection nil
   "Non-nil when motions extend the selection instead of replacing it.
 The command `hel-extend-selection', bound to `v', toggles it. A motion
 command passes it as `:merge-selections' to `hel-define-command'.")
 
 (hel-defvar-permanent-local hel-selection-history nil
-  "The history of selections.")
+  "Selection steps made by expansion and text object commands, newest first.
+The newest step holds the latest selection; the oldest holds the selection
+before the chain began. With `hel-use-selection-history' non-nil,
+`hel-select-down' returns to the previous step.
+Each `hel--selection-history-step' may hold data for its selecting command.")
 
-(hel-defvar-permanent-local hel--selection-was-active-on-insert nil
-  "Whether a selection was active when we last time switched to Insert state.")
+(hel-defvar-permanent-local hel--insert-head-inclusive? nil
+  "Non-nil to include the char after point when leaving Insert state.
+This keeps the head char selected while typing before it.")
 
 (hel-defvar-permanent-local hel-scroll-count 0
   "Hold last used prefix for `hel-scroll-up' and `hel-scroll-down' commands.
@@ -596,10 +582,10 @@ Default value is 0 - scroll half the screen.")
   (add-to-list 'savehist-additional-variables 'hel-regex-history))
 
 (hel-defvar-permanent-local hel--cursors-table nil
-  "Hash table mapping fake cursors IDs to cursors overlays.")
+  "Hash table mapping secondary cursors IDs to their overlays.")
 
-(defvar hel--fake-cursor-last-used-id 0
-  "Last used fake cursor ID.")
+(defvar hel--secondary-cursor-last-used-id 0
+  "Last used secondary cursor ID.")
 
 (defvar hel-commands-to-run-for-all-cursors nil
   "Commands to execute for all cursors.")
@@ -607,7 +593,7 @@ Default value is 0 - scroll half the screen.")
 (defvar hel-commands-to-run-once nil
   "Commands to execute only once while multiple cursors are active.")
 
-(defvar hel-fake-cursor-variables
+(defvar hel-cursor-variables
   '(transient-mark-mode ; for `region-active-p'
     mark-active
     mark-ring
@@ -615,7 +601,9 @@ Default value is 0 - scroll half the screen.")
     kill-ring-yank-pointer
     yank-undo-function
     temporary-goal-column
-    hel-extending-selection
+    hel-extend-selection
+    hel-selection-history
+    hel--insert-head-inclusive?
     ;; Dabbrev
     dabbrev--abbrev-char-regexp
     dabbrev--check-other-buffers
@@ -634,11 +622,25 @@ Default value is 0 - scroll half the screen.")
   "Non-nil when `hel-whitelist-file' file has already been loaded.")
 
 (defvar-local hel-this-command nil
-  "Like `this-command' but for fake cursors.
-The command that that will be executed for each fake cursor.")
+  "Like `this-command' but for secondary cursors.
+The command that that will be executed for each secondary cursor.")
 
-(defvar hel-executing-command-for-fake-cursor nil
-  "Non-nil if `this-command' is currently executing for fake cursor.")
+(defvar hel--selection-record nil
+  "The selection of the current buffer before the current command.
+It is a list (BUFFER MARK ACTIVE? EXTENDING?): the buffer, the position of
+the `mark', `mark-active' and `hel-extend-selection'.")
+
+(defvar hel--main-cursor-error nil
+  "The (DEPTH . ERROR) of the command at the main cursor, or nil.
+DEPTH is the recursion depth where the command ran: a command in
+a minibuffer that the command opened runs deeper, and its error is not
+an error of the command.")
+
+(hel-defvar-permanent-local hel--selection-owner nil
+  "The window that owns the selection of the buffer.")
+
+(defvar hel-executing-command-for-secondary-cursor nil
+  "Non-nil if `this-command' is currently executing for secondary cursor.")
 
 (hel-defvar-permanent-local hel--temporarily-disabled-minor-modes nil
   "The list of temporarily disabled minor-modes while there are
@@ -647,16 +649,26 @@ multiple cursors.")
 (hel-defvar-permanent-local hel--buffer-undo-list-pointer nil
   "Stores the start of the current undo step in `buffer-undo-list'.")
 
-(hel-defvar-permanent-local hel-undo--cursors-positions nil
-  "Positions of all cursors at the beginning of current undo step.")
+(hel-defvar-permanent-local hel--undo-selections nil
+  "The values of all cursors at the beginning of the current undo step.
+The list is the one that `hel-selections' returns.")
 
 (hel-defvar-permanent-local hel-undo--previous-command-kind 'other
   "Kind of the previous editing command, as `hel-undo--command-kind' returns it.")
 
-(hel-defvar-permanent-local hel--cursors-positions-history nil
-  "For `hel-restore-cursors'.")
+(hel-defvar-permanent-local hel--selections-history nil
+  "The values of the cursors that `hel-restore-cursors' brings back.
+The list is the one that `hel-selections' returns.")
 
-(defvar-local hel--input-cache nil)
+(defvar-local hel--reader-results nil
+  "Alist with saved input-reading functions results.
+The value is an alist of ((READER-NAME PROMPT) . ANSWER) entries.
+READER-NAME is the string with the name of an input-reading function
+registered with `hel-remember-reader-results'.
+
+PROMPT is the prompt string that reader shows to user waiting for their
+answer. It is a part of the key to distinguish two calls of the same
+function with different prompts.")
 
 (hel-defvar-permanent-local hel--narrowed-base-buffer nil)
 

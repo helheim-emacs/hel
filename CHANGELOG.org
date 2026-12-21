@@ -3,18 +3,179 @@
 
 - =mst=, =mdt=, =mrt= — surround functionality for XML/HTML tags.
 
-** Changed
+- ~hel-char-range~ returns the range of the character at a position: one
+  character long, and empty at the end of the buffer.
 
-- ~hel-set-region~ is removed. Use ~hel-select~ with a range and a direction,
-  or ~hel-motion-select~ for a motion that keeps the mark after =v=.
+- ~hel-bare-cursor-p~ tells whether a selection covers at most its cursor
+  character. Commands ask it, and not ~use-region-p~, because a bare cursor
+  and an active region over the same one character look the same to the
+  user.
+
+  The =C-hjkl= keys are bound only when ~hel-want-C-hjkl-keys~ is non-nil.
+
+** Changed
+- =p= and =P= on the line selection of one empty line, which =x= makes,
+  put the text into that line as into a gap between paragraphs: one empty
+  line stays above the text and one below. The text loses the newlines at
+  its ends, so each gap is one line.
+
+- Paste decides by the selection alone. At the end of a buffer without
+  a final newline, =vl p= pastes into the line, as it does in a buffer
+  with one, and =vl P= no longer adds a newline.
+
+- =%= and =x x= that reach a last line without a newline add the newline,
+  as =x= on that line does, so =p= after them pastes on a line of its own.
+  =>= and =<= no longer add it.
+
+- An inline paste removes only the last newline of the text. A blank line
+  before it stays.
+
+- ~hel-paste~ calls its second argument SIDE.
+
+- The line selection of an empty line acts as the line that it shows, not
+  as a bare cursor: =d= and =c= put its newline in the kill ring, =D=
+  leaves the cursor before it, and =;= collapses it to a bare cursor.
+  ~hel-bare-cursor-p~ is nil for it.
+
+- ~hel-linewise-selection-p~ is removed. ~hel-line-selection-p~ tells
+  whether a selection is whole lines. It takes a selection value, the
+  current selection by default, and no direction.
+
+- ~hel-region-direction~ and ~hel-ensure-region-direction~ are removed.
+  Ask ~hel-selection-direction~ for the direction of the selection, and go
+  to an end of the selection with ~hel-selection-bounds~. Both accessors
+  take a selection value, the current selection by default.
+
+- ~hel-execute-command-for-all-cursors~ is private:
+  ~hel--execute-command-for-all-cursors~.
+
+- =o= opens the new line after the line of the last character of the
+  selection, as =] SPC= adds blank lines there. A selection that ends with
+  a newline does not take the next line in.
+
+- Hel names its cursors /main/ and /secondary/. Every name with /fake/
+  says /secondary/, and every name with /real/ says /main/: for example
+  ~hel-all-fake-cursors~ is ~hel-all-secondary-cursors~,
+  ~hel-create-fake-cursor~ is ~hel-create-secondary-cursor~,
+  ~hel-with-fake-cursor~ is ~hel-with-secondary-cursor~,
+  ~hel-with-real-cursor-as-fake~ is ~hel-with-main-cursor-as-secondary~,
+  ~hel-remove-all-fake-cursors~ is ~hel-remove-all-secondary-cursors~, and
+  the faces ~hel-normal-state-fake-cursor~ and ~hel-insert-state-fake-cursor~
+  are ~hel-normal-state-secondary-cursor~ and
+  ~hel-insert-state-secondary-cursor~. ~hel-fake-cursor-variables~ is
+  ~hel-cursor-variables~, because it lists the state of every cursor.
+  ~hel-fake-selection-p~ is ~hel-secondary-region-p~: Emacs uses "secondary
+  selection" for the text that =M-mouse-1= selects.
+
+- The state decides the shape of the cursors. In Normal state every cursor is
+  a box over its character, drawn by Hel in the face of the cursor, so the
+  cursor of Emacs is hidden on a graphic display. With an active region the
+  box covers the character at the head of the selection, inside it, as in
+  Helix. In Insert state every cursor is a bar on a graphic display and a box
+  over the character after point in a text terminal. Emacs state uses an
+  underscore. ~hel-normal-state-cursor-type~, ~hel-insert-state-cursor-type~,
+  ~hel-emacs-state-cursor-type~, ~hel-match-fake-cursor-style~ and
+  ~hel-cursor-is-bar-p~ are removed. The =:cursor= property of a state lists
+  two faces, for the main and the secondary cursors. ~hel-update-cursor~ is
+  renamed to ~hel-set-emacs-cursor~, and ~hel-bar-fake-cursor~ to
+  ~hel-bar-secondary-cursor~.
+
+- ~hel-cursor-type~ chooses how the main cursor looks. ~helix~, the
+  default, shows only the box. ~hybrid~ shows point as a bar next to the box
+  of the main cursor, and gives the box the faint face
+  ~hel-cursor-highlight~. A box changes its
+  width with a proportional font, and the bar does not.
+
+- A window that is not selected shows the box of its cursor at its own
+  point, with the face ~hel-other-window-cursor~.
+
+- ~hel-create-secondary-cursor~ takes a selection: RANGE, DIR and LINE?,
+  as ~hel-select~ and the cursor values have them. Without arguments it
+  copies the main cursor where it stands. ~hel-create-fake-cursor-from-point~
+  is removed; call ~hel-create-secondary-cursor~ with no arguments. An
+  optional fourth argument ID gives the cursor that ID, the first element
+  of a cursor value.
+
+- Editing with thousands of cursors is faster: the time per cursor of
+  a command that edits stays nearly the same as the cursors grow, where
+  before it grew with their number.
+
+- Entering Emacs state removes the secondary cursors, so a buffer in Emacs
+  state always has one cursor. This also holds for =magit-blame-mode= and
+  the inline hunks of =diff-hl=, which kept the cursors before.
+
+- Without a selection, the cursor stands on the character after point, as the
+  box cursor of Emacs and the cursor of Helix do, and =h= and =l= move it by
+  one. =j= and =k= keep its column. =;= leaves the cursor on the character at
+  the head of the selection.
+
+- The text typed in Insert state becomes the selection, after =i=, =a=,
+  =c=, =o=, =O=, =I= and =A= alike, and the cursor stands on the last
+  character typed, as in Vim. So =d= or =y= right after the typing acts on
+  the typed text. When point moves in Insert state, the selection is the
+  way that point went from the start of the typing. With nothing typed,
+  =<Esc>= after =i=, =a=, =I= or =A= leaves the selection as it was. Helix
+  differs: there the text typed after =i= lands before the selection.
+  ~hel-reactivate-selection-after-insert-state~ is removed.
+
+- =a= keeps the typing on the line where the selection ends: when the
+  selection ends with a newline, for example the cursor on a newline, typing
+  starts before that newline. Helix goes to the next line here; use =o= for
+  that.
+
+- =R= without a selection leaves the pasted text selected forward, so the
+  cursor ends on its last character.
+
+- A newline under the cursor, and the end of the buffer, show as a cell
+  after the last character of the line.
+
+- =v= selects the character under the cursor at once. After =v=, =h= and =l=
+  move the end of the selection by one character and keep the character
+  where the selection started. The other motions never stop where the
+  selection would be empty, so =b= gives back what =w= took. Motions keep
+  extending after a command outside Hel has deactivated the region.
+
+- Without a selection, =d=, =D=, =r=, =R=, =~=, =`= and =M-`= act on the
+  character under the cursor, and =i= and =a= insert before and after it.
+  These commands take no count.
+
+- When one buffer is shown in two windows, each window keeps its own
+  selection. =C-x o= back to a window gives back its region and =v=. A window
+  whose point has moved since, for example by a mouse click, starts without a
+  selection.
+
+- When cursors merge, the main cursor keeps its own kill ring and state,
+  and undo gives each cursor back its cursor character.
+  ~hel-cursors-positions~ and ~hel-place-cursors~ are removed. Use
+  ~hel-selections~ and ~hel-set-selections~, which read and
+  write every cursor as a value (ID . SELECTION).
+
+- =]d= and =[d= go to the next and the previous error or diagnostic
+  (~next-error~, ~previous-error~). =]e= and =[e= select entries.
+
+- =]p= and =[p= run the same commands as =}= and ={=. ~hel-forward-paragraph-end~
+  and ~hel-backward-paragraph-end~ are removed.
+
+- ~hel-max-cursors-number~ is removed. Hel no longer asks for confirmation
+  when the number of cursors grows.
+
+- ~hel-save-excursion~ is renamed to ~hel-save-main-cursor~, and
+  ~hel-restore-point-from-fake-cursor~ to ~hel-make-cursor-main~.
+  ~hel-move-fake-cursor~ and ~hel-update-fake-cursor-state~ are removed:
+  run code for a cursor with ~hel-with-secondary-cursor~ inside
+  ~hel-save-main-cursor~, or move cursors with ~hel-set-selections~.
+
+- ~hel-set-region~ is removed. Four functions place the cursor: ~hel-select~
+  stores an active region from a range and a direction, and ~hel-set-cursor~
+  stores a bare cursor from a position, with the cursor character after it.
+  ~hel-move-to-pos~ moves the cursor to a position, and ~hel-move-onto-char~
+  moves it onto a character. Both select or extend the selection as a motion
+  does, and with no start ~hel-move-to-pos~ leaves a bare cursor. The function
+  that applied a look to the cursor is renamed to ~hel--apply-cursor-look~ and
+  is internal.
 
 - The Hel API says "selection" for a selection as a value. ~hel-region~ and
   ~hel-save-region~ are renamed to ~hel-selection~ and ~hel-save-selection~.
-
-- ~hel-selection~ returns ~(RANGE DIRECTION)~, the arguments of ~hel-select~.
-  ~hel-trim-whitespace-from-range~, ~hel-invert-case-in-range~,
-  ~hel-replace-chars~, ~hel-read-char-and-replace~ and ~hel-range-visible-p~
-  take a range ~(BEGIN . END)~.
 
 - Word motions, =_= and the text objects take every character with whitespace
   syntax as a blank, such as a page break, a no-break space and an ideographic
@@ -24,6 +185,36 @@
   and leave point alone. They replace ~hel-beginning-of-line~ and
   ~hel-end-of-line~. ~hel-eolp~, ~hel-visual-bolp~ and ~hel-visual-eolp~ are
   removed.
+
+- ~hel-selection~ returns ~(RANGE DIRECTION)~, the arguments of ~hel-select~,
+  and it never returns nil: without an active region that is not empty, it
+  returns the one character next to point that the cursor stands on.
+  A selection of at most one character has the direction nil, whether the
+  region is active or not, and ~hel-select~ signals an error for nil on
+  a longer range.
+  ~hel-selection-bounds~ and ~hel-selection-direction~ return the two parts.
+  ~hel-trim-whitespace-from-range~, ~hel-invert-case-in-range~,
+  ~hel-replace-chars~, ~hel-read-char-and-replace~ and ~hel-range-visible-p~
+  take a range ~(BEGIN . END)~.
+
+** Fixed
+- =C-p= with several cursors gives each cursor the shape of its own paste.
+  It took the shape of the last cursor, so a line pasted at the main
+  cursor could lose its newline.
+
+- =C-p= indents the text in a programming mode, as =p= does.
+
+- =J= on the last line of the buffer does nothing. It joined the line
+  with the line above, or removed the final newline.
+
+- =C-S-o= and =C-S-i= go to the saved position in the other buffer. They
+  went to the place where the window last showed that buffer.
+
+- =C-S-o= and =C-S-i= remove the secondary cursors, which have no place in
+  the other buffer.
+
+- The box of the main cursor in Normal state dims when the Emacs frame
+  loses focus, as the cursor of Emacs does.
 
 * [0.13.0]
 ** Added

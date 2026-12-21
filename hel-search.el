@@ -4,7 +4,7 @@
 ;;
 ;; Author: Yuriy Artemyev <anuvyklack@gmail.com>
 ;; Maintainer: Yuriy Artemyev <anuvyklack@gmail.com>
-;; Version: 0.13.0
+;; Version: 2.0.0
 ;; Homepage: https://github.com/helheim-emacs/hel
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;
@@ -39,7 +39,7 @@
 (require 'pcre2el)
 (require 'hel-vars)
 (require 'hel-lib)
-(require 'hel-multiple-cursors-core)
+(require 'hel-cursors)
 (require 'hel-core)
 
 ;;; Utils
@@ -521,11 +521,12 @@ index in `hel-search-counter' depends on point.")
       (setq this-command prev-command))))
 
 ;; n
-(hel-define-command hel-search-next (count)
+(hel-define-command hel-search-next (count &optional extend)
   "Select next COUNT search match."
   :multiple-cursors nil
   :merge-selections t
-  (interactive "p")
+  (interactive (list (prefix-numeric-value current-prefix-arg)
+                     hel-extend-selection))
   (when-let* ((regexp (hel-last-search-pattern)))
     (if (memq last-command '(hel-search-forward    ; /
                              hel-search-backward   ; ?
@@ -546,27 +547,27 @@ index in `hel-search-counter' depends on point.")
           (hel-search-session-restart ss regexp))
       (hel-search-start regexp))
     ;;
-    (let ((region-dir (if (use-region-p) (hel-region-direction) 1)))
+    (let ((region-dir (or (hel-selection-direction) 1)))
       (hel-recenter-point-on-jump
         (hel-motion-loop (dir count)
-          (when-let* ((pos (if (use-region-p)
-                               (if (< dir 0) (region-beginning) (region-end))
-                             (point)))
+          (when-let* ((pos (-let [(begin . end) (hel-selection-bounds)]
+                             (if (< dir 0) begin end)))
                       (match (hel-search-session-next-match-from-pos
                               hel-search--session pos dir)))
             (-let [(_ start end closed-overlays) match]
-              (when (and hel-extending-selection (use-region-p))
-                (hel-create-fake-cursor-from-point))
+              (when extend
+                (hel-create-secondary-selection))
               (hel-select (cons start end) region-dir)
               (-each closed-overlays #'hel-open-overlay))))))))
 
 ;; N
-(hel-define-command hel-search-previous (count)
+(hel-define-command hel-search-previous (count &optional extend)
   "Select previous COUNT search match."
   :multiple-cursors nil
   :merge-selections t
-  (interactive "p")
-  (hel-search-next (- count)))
+  (interactive (list (prefix-numeric-value current-prefix-arg)
+                     hel-extend-selection))
+  (hel-search-next (- count) extend))
 
 ;; *
 (hel-define-command hel-construct-search-pattern ()
@@ -577,29 +578,30 @@ Auto-detect word boundaries at the beginning and end of the search pattern."
   (let ((quote-fn (if hel-use-pcre-regex #'rxt-quote-pcre #'regexp-quote))
         patterns)
     (hel-with-each-cursor
-      (when (use-region-p)
-        (let* ((beg (region-beginning))
-               (end (region-end))
-               (open-word-boundary
-                (cond ((= beg (pos-bol))
-                       (->> (buffer-substring-no-properties beg (1+ beg))
-                            (string-match-p "[[:word:]]")))
-                      (t
-                       (->> (buffer-substring-no-properties (1- beg) (1+ beg))
-                            (string-match-p "[^[:word:]][[:word:]]")))))
-               (close-word-boundary
-                (cond ((= end (pos-eol))
-                       (->> (buffer-substring-no-properties (1- end) end)
-                            (string-match-p "[[:word:]]")))
-                      (t
-                       (->> (buffer-substring-no-properties (1- end) (1+ end))
-                            (string-match-p "[[:word:]][^[:word:]]")))))
-               (string (->> (buffer-substring-no-properties (point) (mark))
-                            (funcall quote-fn))))
-          (push (concat (if open-word-boundary "\\b")
-                        string
-                        (if close-word-boundary "\\b"))
-                patterns))))
+      ;; A pattern of one character is rarely wanted, and it would replace
+      ;; the last search.  `y' and `/' search for one character.
+      (-let [(selection &as (begin . end)) (hel-selection)]
+        (unless (hel-bare-cursor-p selection)
+          (let* ((open-word-boundary
+                  (cond ((= begin (pos-bol))
+                         (->> (buffer-substring-no-properties begin (1+ begin))
+                              (string-match-p "[[:word:]]")))
+                        (t
+                         (->> (buffer-substring-no-properties (1- begin) (1+ begin))
+                              (string-match-p "[^[:word:]][[:word:]]")))))
+                 (close-word-boundary
+                  (cond ((= end (pos-eol))
+                         (->> (buffer-substring-no-properties (1- end) end)
+                              (string-match-p "[[:word:]]")))
+                        (t
+                         (->> (buffer-substring-no-properties (1- end) (1+ end))
+                              (string-match-p "[[:word:]][^[:word:]]")))))
+                 (string (->> (buffer-substring-no-properties begin end)
+                              (funcall quote-fn))))
+            (push (concat (if open-word-boundary "\\b")
+                          string
+                          (if close-word-boundary "\\b"))
+                  patterns)))))
     (setq patterns (nreverse (-uniq patterns)))
     (when patterns
       (let ((regexp (->> patterns
@@ -617,10 +619,12 @@ Do not auto-detect word boundaries in the search pattern."
   (let* ((quote-fn (if hel-use-pcre-regex #'rxt-quote-pcre #'regexp-quote))
          (patterns (let (patterns)
                      (hel-with-each-cursor
-                       (when (use-region-p)
-                         (push (->> (buffer-substring-no-properties (point) (mark))
-                                    (funcall quote-fn))
-                               patterns)))
+                       ;; See `hel-construct-search-pattern' for one character.
+                       (-let [(selection &as (begin . end)) (hel-selection)]
+                         (unless (hel-bare-cursor-p selection)
+                           (push (->> (buffer-substring-no-properties begin end)
+                                      (funcall quote-fn))
+                                 patterns))))
                      (nreverse patterns))))
     (when patterns
       (let ((regexp (->> patterns
@@ -633,34 +637,39 @@ Do not auto-detect word boundaries in the search pattern."
 
 ;; s
 (hel-define-command hel-select-in-selections (&optional invert)
-  "Create new selection withing current for all matches to the regexp."
+  "Create new selection withing current for all matches to the regexp.
+Search only inside the selections that are not bare cursors: a search
+inside one character makes little sense.  When every selection is a bare
+cursor, do nothing.  Otherwise the matches replace all cursors."
   :multiple-cursors nil
   (interactive)
-  (when (region-active-p)
-    (let* ((cursors-positions (hel-cursors-positions))
-           (regions (->> cursors-positions
-                         (-map (-lambda ((_id point mark))
-                                 (if (< point mark)
-                                     (cons point mark)
-                                   (cons mark point)))))))
+  (let* ((cursors (hel-selections))
+         ;; The main cursor goes first, so that it takes the first
+         ;; match inside its own selection.
+         (regions (->> (-let [(main others)
+                              (->> cursors
+                                   (-separate (-lambda ((id)) (eql id 0))))]
+                         (append main others))
+                       (-map #'cdr) ; Each element is (ID . SELECTION)
+                       (-remove #'hel-bare-cursor-p)
+                       (-map #'hel-selection-bounds))))
+    (when regions
       (deactivate-mark)
-      (-each (hel-all-fake-cursors) #'hel--delete-fake-cursor)
-      (setq hel-extending-selection nil)
+      (-each (hel-all-secondary-cursors) #'hel--delete-secondary-cursor)
+      (hel-extend-selection -1)
       (if (setq regions (hel-select-interactively-in-ranges regions invert))
-          (hel-recenter-point-on-jump
-            ;; Real cursor
-            (-let [(start . end) (car regions)]
-              (hel-select (cons start end))
-              (-each (overlays-in start end) #'hel-open-overlay))
-            ;; Fake cursors
-            (save-excursion
-              (cl-loop for (start . end) in (cdr regions) do
-                       (goto-char start)
-                       (-each (overlays-in start end) #'hel-open-overlay)
-                       (hel-create-fake-cursor end start))))
+          (progn
+            (-each regions
+              (-lambda ((start . end))
+                (-each (overlays-in start end) #'hel-open-overlay)))
+            (hel-recenter-point-on-jump
+              (hel-set-selections
+               (cons (list 0 (car regions) 1)
+                     (-map (lambda (region) (list nil region 1))
+                           (cdr regions))))))
         ;; Else restore original cursors.
-        (hel-place-cursors cursors-positions)))
-    (hel-auto-multiple-cursors-mode)))
+        (hel-set-selections cursors))
+      (hel-auto-multiple-cursors-mode))))
 
 ;; S
 (hel-define-command hel-split-selections ()
@@ -772,15 +781,15 @@ Shows a live preview, a match count, and scrolls the first match into view."
 If INVERT is non-nil — remove selections that match regexp."
   (unless hel-multiple-cursors-mode
     (user-error "No multiple selections"))
-  (hel-with-real-cursor-as-fake
-    (let* ((cursors (hel-all-fake-cursors))
+  (hel-with-main-cursor-as-secondary
+    (let* ((cursors (hel-all-secondary-cursors))
            (regions-overlays (-map (lambda (cursor)
-                                     (overlay-get cursor 'fake-region))
+                                     (overlay-get cursor 'secondary-region))
                                    cursors))
            (regions-content (-map (lambda (cursor)
                                     (buffer-substring-no-properties
-                                     (overlay-get cursor 'point)
-                                     (overlay-get cursor 'mark)))
+                                     (hel--secondary-cursor-point cursor)
+                                     (hel--secondary-cursor-mark cursor)))
                                   cursors))
            timer)
       (cl-flet*
@@ -832,61 +841,71 @@ If INVERT is non-nil — remove selections that match regexp."
             (-each (-zip-pair cursors flags)
               (-lambda ((cursor . flag))
                 (if (not flag)
-                    (hel--delete-fake-cursor cursor)
-                  (hel--set-cursor-overlay cursor (overlay-get cursor 'point))
-                  (-> (overlay-get cursor 'fake-region)
-                      (overlay-put 'face 'region)))))
+                    (hel--delete-secondary-cursor cursor)
+                  (hel--draw-secondary-cursor cursor))))
           ;; Else restore all cursors
-          (dolist (cursor cursors)
-            (hel--set-cursor-overlay cursor (overlay-get cursor 'point))
-            (-> (overlay-get cursor 'fake-region)
-                (overlay-put 'face 'region))))))))
+          (-each cursors #'hel--draw-secondary-cursor))))))
 
 ;;; Find char: f F t T
 
 ;; f
-(hel-define-command hel-find-char-forward ()
+(hel-define-command hel-find-char-forward (&optional extend)
   "Prompt user for CHAR and move to the next occurrence of it.
 Right after this command while hints are active, you can use n and N
 keys to repeat motion forward/backward."
   :multiple-cursors t
-  :merge-selections hel-extending-selection
-  (interactive)
-  (hel-maybe-set-mark)
-  (hel-find-char (read-char "f" t) 1 nil))
+  :merge-selections hel-extend-selection
+  (interactive (list hel-extend-selection))
+  (hel--find-char-motion "f" 1 nil extend))
 
 ;; F
-(hel-define-command hel-find-char-backward ()
+(hel-define-command hel-find-char-backward (&optional extend)
   "Prompt user for CHAR and move to the previous occurrence of it.
 Right after this command while hints are active, you can use n and N
 keys to repeat motion forward/backward."
   :multiple-cursors t
-  :merge-selections hel-extending-selection
-  (interactive)
-  (hel-maybe-set-mark)
-  (hel-find-char (read-char "F" t) -1 nil))
+  :merge-selections hel-extend-selection
+  (interactive (list hel-extend-selection))
+  (hel--find-char-motion "F" -1 nil extend))
 
 ;; t
-(hel-define-command hel-till-char-forward ()
+(hel-define-command hel-till-char-forward (&optional extend)
   "Prompt user for CHAR and move before the next occurrence of it.
 Right after this command while hints are active, you can use n and N
 keys to repeat motion forward/backward."
   :multiple-cursors t
-  :merge-selections hel-extending-selection
-  (interactive)
-  (hel-maybe-set-mark)
-  (hel-find-char (read-char "t" t) 1 t))
+  :merge-selections hel-extend-selection
+  (interactive (list hel-extend-selection))
+  (hel--find-char-motion "t" 1 t extend))
 
 ;; T
-(hel-define-command hel-till-char-backward ()
+(hel-define-command hel-till-char-backward (&optional extend)
   "Prompt user for CHAR and move before the previous occurrence of it.
 Right after this command while hints are active, you can use n and N
 keys to repeat motion forward/backward."
   :multiple-cursors t
-  :merge-selections hel-extending-selection
-  (interactive)
-  (hel-maybe-set-mark)
-  (hel-find-char (read-char "T" t) -1 t))
+  :merge-selections hel-extend-selection
+  (interactive (list hel-extend-selection))
+  (hel--find-char-motion "T" -1 t extend))
+
+(defun hel--find-char-motion (prompt dir exclusive? extend)
+  "Read a character with PROMPT and select up to it in DIR.
+EXCLUSIVE? stops before the character, as `t' and `T' do.  The motion
+goes from the cursor, the head character of the selection, whatever the
+length of the selection.  The head character counts as passed: the
+search starts after it, so the first step never stops on it, and the
+new selection takes it in, as in Helix.  When the character is not
+found, the selection stays as it is.  EXTEND is as in `hel-move-to-pos'."
+  (-let* ((head (hel-selection-head))
+          (after-head (min (1+ head) (point-max)))
+          ((from . start) (cond (extend (cons (point) (point)))
+                                ((< 0 dir) (cons head after-head))
+                                (t (cons after-head head)))))
+    (-when-let (to (save-excursion
+                     (goto-char start)
+                     (and (hel-find-char (read-char prompt t) dir exclusive?)
+                          (point))))
+      (hel-move-to-pos from to extend))))
 
 (defun hel-find-char (char direction exclusive?)
   (let* ((case (let (case-fold-search)
@@ -902,8 +921,9 @@ keys to repeat motion forward/backward."
                    (_ (regexp-quote (char-to-string char)))))
          overlays)
     (cl-flet*
-        ((next (&optional (dir direction))
-           (interactive)
+        ((step (dir)
+           ;; Move point to the next match in DIR, and return non-nil
+           ;; when there is one.
            (if exclusive?
                (cond ((<= 0 dir direction) ;; t n
                       (forward-char))
@@ -930,13 +950,28 @@ keys to repeat motion forward/backward."
              ;; Open fold at the landing position.
              (-each (overlays-at (point)) #'hel-open-overlay)
              t))
+         (repeat (dir)
+           ;; The selection runs from its start to the place where the
+           ;; last step landed: for a forward motion its start is the
+           ;; beginning and the landing is the end.  Both come from the
+           ;; selection value, so a bare cursor works as any selection.
+           (-let* (((begin . end) (hel-selection-bounds))
+                   (forward? (< 0 direction))
+                   (pos (save-excursion
+                          (goto-char (if forward? end begin))
+                          (and (step dir) (point)))))
+             (when pos
+               (hel-move-to-pos (if forward? begin end) pos nil))))
+         (next ()
+           (interactive)
+           (repeat direction))
          (previous ()
            (interactive)
-           (next (- direction)))
+           (repeat (- direction)))
          (on-exit ()
            (-each overlays #'delete-overlay)))
       ;; main
-      (when (next direction)
+      (when (step direction)
         (set-transient-map (define-keymap
                              "n" #'next
                              "N" #'previous)

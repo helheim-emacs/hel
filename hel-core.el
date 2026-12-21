@@ -4,7 +4,7 @@
 ;;
 ;; Author: Yuriy Artemyev <anuvyklack@gmail.com>
 ;; Maintainer: Yuriy Artemyev <anuvyklack@gmail.com>
-;; Version: 0.13.0
+;; Version: 2.0.0
 ;; Homepage: https://github.com/helheim-emacs/hel
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;
@@ -47,7 +47,8 @@
 (require 'dash)
 (require 'hel-vars)
 (require 'hel-lib)
-(require 'hel-multiple-cursors-core)
+(require 'hel-cursors)
+(require 'paren)
 
 ;; Declarations
 (defvar edebug-mode)
@@ -56,7 +57,9 @@
 ;;; Hel mode
 
 (define-minor-mode hel-local-mode
-  "Minor mode for setting up Hel in a current buffer."
+  "Minor mode for setting up Hel in a current buffer.
+Changing the major mode disables this mode to release its buffer-local
+resources.  If `hel-mode' is enabled, it enables Hel in the new major mode."
   :global nil
   (if hel-local-mode
       (progn
@@ -65,37 +68,42 @@
         (cl-pushnew 'hel-mode-map-alist emulation-mode-map-alists)
         (setq-local hel--cursors-table (make-hash-table :test 'eql :weakness t))
         (hel-load-whitelists)
-        (add-hook 'pre-command-hook  #'hel--pre-command-hook 90 t)
+        (add-hook 'change-major-mode-hook #'hel--disable-before-major-mode-change nil t)
+        (add-hook 'pre-command-hook  #'hel--pre-command-hook nil t)
         (add-hook 'post-command-hook #'hel--post-command-hook 90 t)
-        (add-hook 'after-revert-hook #'hel-disable-multiple-cursors-mode 90 t)
+        (add-hook 'prefix-command-preserve-state-hook #'hel--preserve-prefix-map nil t)
+        (add-hook 'after-revert-hook #'hel-disable-multiple-cursors-mode nil t)
         (setq hel-input-method current-input-method)
         (add-hook 'input-method-activate-hook #'hel-activate-input-method 90 t)
-        (add-hook 'input-method-deactivate-hook #'hel-deactivate-input-method 90 t)
+        (add-hook 'input-method-deactivate-hook #'hel-deactivate-input-method nil t)
         (hel--check-if-cursor-is-hidden)
-        (hel-switch-state (hel-initial-state)))
+        (hel-switch-state (hel-initial-state))
+        (setq-local show-paren-data-function 'hel--show-paren-data))
     ;; else
+    (remove-hook 'change-major-mode-hook #'hel--disable-before-major-mode-change t)
     (remove-hook 'post-command-hook #'hel--post-command-hook t)
     (remove-hook 'pre-command-hook  #'hel--pre-command-hook t)
+    (remove-hook 'prefix-command-preserve-state-hook #'hel--preserve-prefix-map t)
     (remove-hook 'after-revert-hook #'hel-disable-multiple-cursors-mode t)
     (remove-hook 'input-method-activate-hook #'hel-activate-input-method t)
     (remove-hook 'input-method-deactivate-hook #'hel-deactivate-input-method t)
+
     (hel--single-undo-step-end)
     (hel-disable-multiple-cursors-mode)
+    ;; Normal state hides the cursor of Emacs.
+    (unless hel--cursor-hidden?
+      (kill-local-variable 'cursor-type))
     (setq hel-this-command nil
-          hel--input-cache nil)
+
+          hel--reader-results nil)
     (hel-disable-current-state)
+    (kill-local-variable 'show-paren-data-function)
     (activate-input-method hel-input-method)))
 
-(put 'hel-local-mode 'permanent-local t)
-
-;; On a major-mode change Emacs executes `kill-all-local-variables', which
-;; drops this function from the buffer-local `after-revert-hook'. Then it runs
-;; the TURN-ON function of every globalized minor mode — `hel--initialize' in
-;; our case. But `hel-local-mode' is permanent-local (see above), so it is still
-;; non-nil, `hel--initialize' takes the `hel-switch-state' branch, the body
-;; of `hel-local-mode' does not re-run, and nothing restores the entry.
-;; The `permanent-local-hook' property makes `kill-all-local-variables' keep it.
-(put 'hel-disable-multiple-cursors-mode 'permanent-local-hook t)
+(defun hel--disable-before-major-mode-change ()
+  "Disable Hel before a major-mode change clears its buffer-local setup."
+  (when hel-local-mode
+    (hel-local-mode -1)))
 
 ;;;###autoload (autoload 'hel-mode "hel" nil t)
 (define-globalized-minor-mode hel-mode hel-local-mode hel--initialize
@@ -110,9 +118,15 @@
           (add-hook 'minibuffer-setup-hook #'hel-local-mode))
         (add-hook 'window-buffer-change-functions #'hel--fundamental-mode-hack)
         (add-hook 'change-major-mode-after-body-hook #'hel--check-if-cursor-is-hidden)
-        (add-hook 'window-configuration-change-hook #'hel-update-cursor)
+        (add-hook 'window-configuration-change-hook #'hel-set-emacs-cursor)
+        (add-hook 'window-configuration-change-hook #'hel--delete-dead-main-cursor-overlays)
         (add-hook 'enable-theme-functions  #'hel--on-theme-change)
         (add-hook 'disable-theme-functions #'hel--on-theme-change)
+        (add-function :after pre-redisplay-function #'hel--draw-main-cursor)
+        ;; A change of focus may redraw only the cursor of Emacs, without
+        ;; `pre-redisplay-function', so the box would keep its face.
+        (add-function :after after-focus-change-function #'force-window-update)
+        (add-function :before command-error-function #'hel--record-main-cursor-error)
         ;; Setup ESC, C-i and C-m keys
         (-each (frame-list) #'hel-setup-terminal-keys)
         (add-hook 'after-make-frame-functions #'hel-setup-terminal-keys)
@@ -125,9 +139,14 @@
     (remove-hook 'minibuffer-setup-hook #'hel-local-mode)
     (remove-hook 'window-buffer-change-functions #'hel--fundamental-mode-hack)
     (remove-hook 'change-major-mode-after-body-hook #'hel--check-if-cursor-is-hidden)
-    (remove-hook 'window-configuration-change-hook #'hel-update-cursor)
+    (remove-hook 'window-configuration-change-hook #'hel-set-emacs-cursor)
+    (remove-hook 'window-configuration-change-hook #'hel--delete-dead-main-cursor-overlays)
     (remove-hook 'enable-theme-functions  #'hel--on-theme-change)
     (remove-hook 'disable-theme-functions #'hel--on-theme-change)
+    (remove-function pre-redisplay-function #'hel--draw-main-cursor)
+    (remove-function after-focus-change-function #'force-window-update)
+    (remove-function command-error-function #'hel--record-main-cursor-error)
+    (hel--delete-all-main-cursor-overlays)
     (hel-setup-mode-line :remove)))
 
 (defun hel--initialize ()
@@ -149,7 +168,7 @@ ensures `hel-local-mode' is activated in such cases."
     (hel-local-mode 1)))
 
 (hel-define-advice select-window (:after (&rest _))
-  (hel-update-cursor))
+  (hel-set-emacs-cursor))
 
 (hel-advice-add 'use-global-map :after #'hel-update-active-keymaps-a)
 (hel-advice-add 'use-local-map  :after #'hel-update-active-keymaps-a)
@@ -216,15 +235,14 @@ Optional KEY keyword arguments:
 
 `:keymap'        Keymap that will be active while Hel is in STATE.
                Can be accessed later via `hel-STATE-state-map' variable
-               or `hel-state-property' funciton.
+               or `hel-state-property' function.
 
-`:cursor'        Cursor apperance when Hel is in STATE.
-               Can be a cursor type as per `cursor-type', a color string
-               as passed to `set-cursor-color', a list of them, or a
-               zero-argument function for changing the cursor appearence.
-               Can be accessed later via `hel-state-property' function.
+`:main-cursor'   The face of the main cursor when Hel is in STATE.
 
-`:input-method'  When non-nil Hell will activate the enabled input method
+`:secondary-cursor'
+               The faces of the secondary cursors when Hel is in STATE.
+
+`:input-method'  When non-nil Hel will activate the enabled input method
                on switching to STATE.
 
 `:modes'         A list of major and minor modes for which Hel’s initial
@@ -255,7 +273,8 @@ Also two hooks are defined which are run each time Hel enter or exit STATE:
           ;; collect keywords
           ((kwargs . body) (hel-split-keyword-args body))
           ((&plist :keymap keymap-value
-                   :cursor :input-method :modes :tag) kwargs))
+                   :main-cursor :secondary-cursor :input-method :modes :tag)
+           kwargs))
     ;; macro expansion
     `(progn
        ;; State variable
@@ -272,7 +291,8 @@ Also two hooks are defined which are run each time Hel enter or exit STATE:
                    :variable     ',variable
                    :function     ',symbol
                    :keymap       ,keymap
-                   :cursor       ,cursor
+                   :main-cursor  ,main-cursor
+                   :secondary-cursor ,secondary-cursor
                    :input-method ,input-method
                    :modes        ,modes
                    :tag          ,tag))
@@ -303,15 +323,15 @@ When ARG is non-positive integer and Hel is in %s — disable it.\n\n%s"
            ,@body
            ;; Switch color and shape of all cursors.
            ;; main cursor
-           (setq hel-extending-selection nil)
-           (hel-update-cursor)
-           ;; fake cursors
+           (setq hel-extend-selection nil)
+           (hel-set-emacs-cursor)
+           ;; secondary cursors
            (when hel-multiple-cursors-mode
              (hel-save-window-scroll
-               (hel-save-excursion
-                 (dolist (cursor (hel-all-fake-cursors))
-                   (hel-with-fake-cursor cursor
-                     (setq hel-extending-selection nil))))))
+               (hel-save-main-cursor
+                 (dolist (cursor (hel-all-secondary-cursors))
+                   (hel-with-secondary-cursor cursor
+                     (setq hel-extend-selection nil))))))
            (run-hooks ',enter-hook))
          (hel-update-active-keymaps)
          (force-mode-line-update)))))
@@ -325,7 +345,7 @@ When ARG is non-positive integer and Hel is in %s — disable it.\n\n%s"
   (if (eq state hel-state)
       (progn
         (hel-update-active-keymaps)
-        (hel-update-cursor))
+        (hel-set-emacs-cursor))
     ;; else
     (-> (hel-state-property state :function)
         (funcall 1))))
@@ -451,38 +471,67 @@ MODE and STATE should be symbols."
   "Normal state."
   :tag " NORMAL"
   :keymap (define-keymap :full t :suppress t)
-  :cursor (list hel-normal-state-cursor-type
-                (lambda ()
-                  (if hel-extending-selection
-                      'hel-extend-selection-cursor
-                    'hel-normal-state-main-cursor))))
+  :main-cursor 'hel-normal-state-main-cursor
+  :secondary-cursor 'hel-normal-state-secondary-cursor)
 
 (hel-define-state insert
   "Insert state."
   :tag " INSERT"
-  :cursor (list hel-insert-state-cursor-type
-                'hel-insert-state-main-cursor) ; face
+  :main-cursor 'hel-insert-state-main-cursor
+  :secondary-cursor 'hel-insert-state-secondary-cursor
   :input-method t
+  ;; Point is the insertion position; the inactive mark keeps the anchor.
   (if hel-insert-state
       (progn
-        (setq hel-undo--previous-command-kind 'other
-              hel--selection-was-active-on-insert
-              (and hel-reactivate-selection-after-insert-state
-                   (region-active-p)))
+        (setq hel-undo--previous-command-kind 'other)
         (hel-with-each-cursor
-          (deactivate-mark)))
+          (unless (region-active-p)
+            (set-marker (mark-marker) (point)))
+          (deactivate-mark))
+        )
     ;; else
     (hel-push-point)
-    (when hel--selection-was-active-on-insert
-      (hel-with-each-cursor
-        (activate-mark)))))
+    (hel-with-each-cursor
+      (if (and (bolp) (eolp))
+          (hel-set-cursor (point))
+        (let* ((anchor (mark t))
+               (head (if (and hel--insert-head-inclusive? (not (eobp)))
+                         (1+ (point))
+                       (point)))
+               (range (hel-range anchor head)))
+          (hel-select range (if (< anchor head) 1 -1))))
+      (setq hel--insert-head-inclusive? nil))
+    ))
 
 (hel-define-state emacs
   "Emacs state."
-  :cursor (list hel-emacs-state-cursor-type
-                'hel-emacs-state-main-cursor) ; face
-  (setq hel-extending-selection nil)
-  (deactivate-mark))
+  :main-cursor 'hel-emacs-state-main-cursor
+  (setq hel-extend-selection nil)
+  (deactivate-mark)
+  ;; Emacs commands know nothing of secondary cursors, so a buffer in
+  ;; Emacs state has none.
+  (when hel-emacs-state
+    (hel-disable-multiple-cursors-mode)))
+
+;; There is no Visual state on `v', but a global flag and a command to switch it.
+(hel-define-command hel-extend-selection (&optional arg)
+  "Toggle extending the selection.
+ARG works as for a minor mode. Interactively, toggle, or with a prefix argument
+enable when it is positive and disable otherwise. From Lisp, toggle when ARG is
+`toggle', disable when ARG is zero or negative, and enable otherwise, also when
+ARG is nil."
+  :multiple-cursors t
+  (interactive (list (if current-prefix-arg
+                         (prefix-numeric-value current-prefix-arg)
+                       'toggle)))
+  (setq hel-extend-selection (pcase arg
+                               ('toggle
+                                (not hel-extend-selection))
+                               ((pred numberp)
+                                (not (< arg 1)))
+                               (_ t)))
+  (unless hel-executing-command-for-secondary-cursor
+    (hel-set-emacs-cursor)))
 
 ;;; Keymaps
 
@@ -737,14 +786,51 @@ a Hel modal state. Can be a symbol or list of symbols.
   (apply #'hel-keymap-set hel-overriding-local-map args)
   (hel-update-active-keymaps))
 
+;;; Remember reader functions results
+
+(defmacro hel-remember-reader-results (function-symbol)
+  "Remember the reader function result to reuse it later.
+FUNCTION-SYMBOL names a function that takes a prompt as its first argument,
+and return users answer, like `read-char' does.
+
+Calls to the same reader with equal prompts rewrite the saved answer,
+so different questions must have distinct prompts."
+  `(hel-define-advice ,function-symbol
+       (:around (func &rest args) hel-remember-reader-results)
+     "Reuse saved answers when sharing or repeating command input."
+     (if hel-multiple-cursors-mode
+         (let* ((prompt (car-safe args))
+                (key (list ,(symbol-name function-symbol) prompt)))
+           ;; Distinguish a saved nil result from a missing entry.
+           (pcase (assoc key hel--reader-results)
+             (`(,_ . ,answer) answer)
+             (_
+              (let ((answer (apply func args)))
+                (push (cons key answer) hel--reader-results)
+                answer))))
+       ;; else
+       (apply func args))))
+
+(hel-remember-reader-results read-key)
+(hel-remember-reader-results read-char)
+(hel-remember-reader-results read-quoted-char)
+(hel-remember-reader-results read-string)
+(hel-remember-reader-results read-from-kill-ring)
+(hel-remember-reader-results read-char-from-minibuffer)
+(hel-remember-reader-results read-char-by-name) ; is used by `insert-char'
+(hel-remember-reader-results register-read-with-preview)
+
 ;;; Command loop hooks
 
 (defun hel--pre-command-hook ()
   "Hook run before each command is executed. See `pre-command-hook'."
-  (when (and hel-extending-selection (not mark-active))
-    (set-mark (point)))
-  (unless hel-executing-command-for-fake-cursor
-    (setq hel-this-command this-command)
+  (unless hel-executing-command-for-secondary-cursor
+    (setq hel-this-command this-command
+          hel--main-cursor-error nil
+          hel--default-font-height nil)
+    (setq hel--selection-record (list (current-buffer) (mark t) mark-active
+                                      hel-extend-selection))
+
     (cond (hel-normal-state
            (hel--single-undo-step-beginning))
           (hel-insert-state
@@ -752,7 +838,7 @@ a Hel modal state. Can be a symbol or list of symbols.
 
 (defun hel--post-command-hook ()
   "Hook run after each command is executed. See `post-command-hook'."
-  (unless hel-executing-command-for-fake-cursor
+  (unless hel-executing-command-for-secondary-cursor
     (when (and hel-multiple-cursors-mode
                (not (eq hel-this-command #'ignore))
                ;; TODO: This condition skips keyboard macros. We need to handle
@@ -764,25 +850,190 @@ a Hel modal state. Can be a symbol or list of symbols.
       ;; unconditionally removed from it.
       (condition-case err
           (progn
-            (hel--execute-command-for-all-fake-cursors hel-this-command)
+            (when (hel--command-for-all-cursors-p hel-this-command)
+              (->> (hel--execute-command-for-all-secondary-cursors hel-this-command)
+                   (hel--handle-command-errors (hel--main-cursor-error))))
             (when (hel--merge-cursors-p hel-this-command)
-              (hel-merge-overlapping-cursors)))
+              (hel-merge-overlapping-selections)))
         (error
-         (message "[Hel] error while executing command for fake cursor: %s"
+
+
+         (message "[Hel] error while executing command for secondary cursor: %s"
                   (error-message-string err)))
-        (quit))) ;; "C-g" during multistage command.
+        (quit
+
+         )))
+
     (when hel-normal-state
       (condition-case err
           (hel--single-undo-step-end)
         (error
          (message "[Hel] error while closing the undo step: %s"
                   (error-message-string err)))))
+    (unless (eq hel--selection-owner (selected-window))
+      (hel--switch-selection-owner))
     (setq hel-this-command nil
-          hel--input-cache nil)
+          hel--reader-results nil
+          hel--selection-record nil)
     (hel-maybe-update-active-keymaps)))
 
-(put 'hel--pre-command-hook 'permanent-local-hook t)
-(put 'hel--post-command-hook 'permanent-local-hook t)
+(defun hel--preserve-prefix-map ()
+  "Keep the invoking prefix keymap active through numeric arguments.
+In Normal state, when an argument command follows a prefix key, resume
+that keymap so the argument can be entered after the prefix."
+  (when-let* ((hel-normal-state)
+              (keys (this-single-command-keys))
+              ((length> keys 1))
+              (map (key-binding (substring keys 0 -1)))
+              ((keymapp map)))
+    (set-transient-map map (lambda ()
+                             (memq this-command '(digit-argument
+                                                  negative-argument))))))
+
+;;; Running a command for every cursor
+;;
+;; Emacs runs a command for the main cursor, and `hel--post-command-hook'
+;; runs it for each secondary cursor. The `multiple-cursors' property of
+;; the command decides whether it runs for them:
+;; - t         for all cursors
+;; - nil       property explicitly set: only for the main cursor
+;; - no value  property not present: prompt the user and permanently store
+;;             the choice in `hel-whitelist-file'
+
+(defun hel--execute-command-for-all-cursors (command)
+  "Call COMMAND interactively for each cursor, the main one first.
+Then merge the cursors whose selections overlap, when the `merge-selections'
+property of COMMAND asks for it. An error of COMMAND at the main cursor is
+signalled again at the end, so the caller sees it as the command loop
+reports it."
+  (setq hel--main-cursor-error nil)
+  (condition-case err
+      (hel--call-interactively command)
+    (error (hel--record-main-cursor-error err)))
+  (when (hel--command-for-all-cursors-p command)
+    (->> (hel--execute-command-for-all-secondary-cursors command)
+         (hel--handle-command-errors (hel--main-cursor-error))))
+  (when (hel--merge-cursors-p command)
+    (hel-merge-overlapping-selections))
+  (-when-let ((condition . data) (hel--main-cursor-error))
+    (signal condition data)))
+
+(defun hel--command-for-all-cursors-p (command)
+  "Return non-nil when COMMAND runs for the secondary cursors too.
+The `multiple-cursors' property of COMMAND decides. For a command without
+the property, ask the user and remember the answer. A command that Hel
+does not support with multiple cursors runs only for the main cursor, and
+the user gets a message."
+  (when hel-multiple-cursors-mode
+    (cond ((and (symbolp command)
+                (get command 'hel-unsupported))
+           (message "%S is not supported with multiple cursors" command)
+           nil)
+          ;; If it's a lambda, we can't know if it's supported or not —
+          ;; so go ahead and assume it's ok.
+          ((not (symbolp command)))
+          ;; If command has `multiple-cursors' property assigned — use it,
+          ;; else promt user and permanently store the decision.
+          ((if-let* ((val (plist-member (symbol-plist command) 'multiple-cursors)))
+               (-second-item val)
+             (hel--prompt-for-unknown-command command))))))
+
+(defun hel--execute-command-for-all-secondary-cursors (command)
+  "Call COMMAND interactively for each secondary cursor, in buffer order.
+An error at one cursor does not stop the others. Return the errors as
+a list of (CURSOR . ERROR), in buffer order."
+  (let (errors)
+    (hel-save-window-scroll
+      (hel-save-main-cursor
+        ;; `syntax-ppss' reuses an earlier parse only for a position after it.
+        ;; In buffer order every cursor finds such a parse; in reverse order
+        ;; none does, and each cursor parses the buffer from its start.
+        (dolist (cursor (hel-all-secondary-cursors :sort))
+          (condition-case err
+              (hel-with-secondary-cursor cursor
+                (hel--call-interactively command))
+            (error
+             (push (cons cursor err) errors))))
+        ;; After the command, the command loop deactivates the mark of the
+        ;; main cursor when any run of the command has set `deactivate-mark',
+        ;; as an edit does. The secondary cursors must follow, so that all
+        ;; cursors end in one form. Only a cursor with an active mark has
+        ;; anything to deactivate, and in Insert state no cursor has one.
+        (when deactivate-mark
+          (dolist (cursor (hel-all-secondary-cursors))
+            (when (overlay-get cursor 'mark-active)
+              (hel-with-secondary-cursor cursor
+                (deactivate-mark)))))))
+    (nreverse errors)))
+
+(defun hel--call-interactively (command)
+  "Run COMMAND, simulating the parts of the command loop that makes sense for
+secondary cursor."
+  (unless (eq command 'ignore)
+    (let ((this-command command))
+      (call-interactively command))))
+
+(defun hel--merge-cursors-p (command)
+  "Return non-nil if regions need to be merged after COMMAND."
+  (and hel-multiple-cursors-mode
+       (cond ((symbolp command)
+              (let ((val (get command 'merge-selections)))
+                (cond ((symbolp val)
+                       (symbol-value val))
+                      ((functionp val)
+                       (funcall val)))))
+             ((functionp command) ;; COMMAND is a lambda
+              t))))
+
+;;; Error handling
+
+(defun hel--record-main-cursor-error (error &rest _)
+  "Remember the ERROR that the command loop reports.
+The command loop reports the error at the main cursor before
+`post-command-hook' runs the command for the secondary cursors.
+`hel-mode' adds this function to `command-error-function'."
+  (setq hel--main-cursor-error (cons (recursion-depth) error)))
+
+(defun hel--main-cursor-error ()
+  "Return the error of the current command at the main cursor, or nil."
+  (-let [(depth . error) hel--main-cursor-error]
+    (if (eql depth (recursion-depth))
+        error)))
+
+(defun hel--handle-command-errors (main-error secondary-errors)
+  "Remove cursors that throw an error.
+Before deleting, save the cursors positions, so that the user can bring
+the deleted ones back with `hel-restore-cursors'.
+
+MAIN-ERROR is the error at the main cursor, or nil. SECONDARY-ERRORS is
+a list of (CURSOR . ERROR) for each secondary CURSOR where the command
+signalled ERROR, in buffer order."
+  ;; There are errors, ...
+  (when (and (or main-error secondary-errors)
+             ;; ... but not all cursors throw an error.
+             (not (and main-error (= (length secondary-errors)
+                                     (length (hel-all-secondary-cursors))))))
+    (let ((n-removed (+ (length secondary-errors)
+                        (if main-error 1 0)))
+          (error-message (error-message-string
+                          (or main-error
+                              (-let [(_ . error) (-first-item secondary-errors)]
+                                error)))))
+      (setq hel--selections-history (hel-selections))
+      (-each secondary-errors (-lambda ((cursor . _error))
+                                (hel--delete-secondary-cursor cursor)))
+      ;; When the main cursor failed, the nearest secondary cursor becomes the
+      ;; main one.
+      (when main-error
+        (hel-make-cursor-main (or (hel-next-secondary-cursor (point))
+                                  (hel-previous-secondary-cursor (point)))))
+      (hel-auto-multiple-cursors-mode)
+      (message "[Hel] %s: n-removed %d %s, %s restores %s"
+               error-message
+               n-removed
+               (if (= n-removed 1) "cursor" "cursors")
+               (substitute-command-keys "\\[hel-restore-cursors]")
+               (if (= n-removed 1) "it" "them")))))
 
 ;;; Undo
 
@@ -799,7 +1050,7 @@ action. The step is terminated with `hel--single-undo-step-end'."
     (when (car-safe buffer-undo-list)
       (undo-boundary))
     (setq hel--buffer-undo-list-pointer buffer-undo-list
-          hel-undo--cursors-positions (hel-cursors-positions))))
+          hel--undo-selections (hel-selections))))
 
 (defun hel--single-undo-step-end ()
   "Finalize undo step started by `hel--single-undo-step-beginning'."
@@ -817,7 +1068,7 @@ action. The step is terminated with `hel--single-undo-step-end'."
           (hel--merge-undo-step))
       (setq hel--in-single-undo-step nil
             hel--buffer-undo-list-pointer nil
-            hel-undo--cursors-positions nil))))
+            hel--undo-selections nil))))
 
 (defun hel--buffer-undo-list-tip-is-redo-record-p ()
   "Return non-nil if the tip of `buffer-undo-list' was produced by an undo.
@@ -840,8 +1091,8 @@ Emacs marks such records in `undo-equiv-table'."
   "Merge everything up to `hel--buffer-undo-list-pointer' in single undo step."
   ;; Remove undo boundaries (nil elements) from `buffer-undo-list' withing
   ;; current undo step. Also remove number entries -- they move point during
-  ;; undo, and we handle cursors positions manually to synchronize real cursor
-  ;; with fake ones.
+  ;; undo, and we handle cursors positions manually to synchronize main cursor
+  ;; with secondary ones.
   (let ((undo-list (hel-destructive-filter
                     (lambda (i) (or (numberp i) (null i)))
                     buffer-undo-list
@@ -852,12 +1103,12 @@ Emacs marks such records in `undo-equiv-table'."
       ;; Else put on the both ends of the undo step records that hold the
       ;; positions of every cursor, so that undo can put the cursors back.
       (setq buffer-undo-list
-            (cons `(apply hel--undo-step-start ,(hel-cursors-positions))
+            (cons `(apply hel--undo-step-start ,(hel-selections))
                   undo-list))
       (let ((tail undo-list))
         (while (not (eq (cdr tail) hel--buffer-undo-list-pointer))
           (setq tail (cdr tail)))
-        (setcdr tail (cons `(apply hel--undo-step-end ,hel-undo--cursors-positions)
+        (setcdr tail (cons `(apply hel--undo-step-end ,hel--undo-selections)
                            hel--buffer-undo-list-pointer))))))
 
 (defun hel-commit-undo-checkpoint ()
@@ -923,27 +1174,27 @@ Return one of the symbols:
         'typing-other)
     'other))
 
-(defun hel--undo-step-start (cursors-positions)
+(defun hel--undo-step-start (cursors)
   "This function always called from `buffer-undo-list' during undo by
 `primitive-undo' function. It is the first one from a pair of functions:
 `hel--undo-step-start' and `hel--undo-step-end', which are executed
-at beginning and end of a single undo step and restores real and fake
-cursors positions and regions after undo/redo step.
+at beginning and end of a single undo step and restores main and secondary
+cursors selections after undo/redo step.
 
-CURSORS-POSITIONS is an alist returned by `hel-cursors-positions' function."
-  (push `(apply hel--undo-step-end ,cursors-positions)
+CURSORS is a list of cursor values, as `hel-selections' returns it."
+  (push `(apply hel--undo-step-end ,cursors)
         buffer-undo-list))
 
-(defun hel--undo-step-end (cursors-positions)
+(defun hel--undo-step-end (cursors)
   "This function always called from `buffer-undo-list' during undo by
 `primitive-undo' function. It is the second one from a pair of functions:
 `hel--undo-step-start' and `hel--undo-step-end', which are executed
-at beginning and end of a single undo step and restores real and fake
-cursors positions and regions after undo/redo step.
+at beginning and end of a single undo step and restores main and secondary
+cursors selections after undo/redo step.
 
-CURSORS-POSITIONS is an alist returned by `hel-cursors-positions' function."
-  (hel-place-cursors cursors-positions)
-  (push `(apply hel--undo-step-start ,cursors-positions)
+CURSORS is a list of cursor values, as `hel-selections' returns it."
+  (hel-set-selections cursors)
+  (push `(apply hel--undo-step-start ,cursors)
         buffer-undo-list))
 
 ;;; Input-method
@@ -960,9 +1211,6 @@ CURSORS-POSITIONS is an alist returned by `hel-cursors-positions' function."
 (defun hel-deactivate-input-method ()
   "Disable input method in all states."
   (setq hel-input-method nil))
-
-(put 'hel-activate-input-method 'permanent-local-hook t)
-(put 'hel-deactivate-input-method 'permanent-local-hook t)
 
 (defmacro hel-with-input-method (&rest body)
   "Execute body with current input method active."
@@ -1000,59 +1248,356 @@ CURSORS-POSITIONS is an alist returned by `hel-cursors-positions' function."
 
 (hel-advice-add 'toggle-input-method :around #'hel--refresh-input-method-a)
 
-;;; Cursor shape and color
+;;; Make a window own the selection
+;;
+;; `Point' belongs to the window, while `mark' belongs to the buffer.
+;; The selection (region) consists of `point' and `mark', so when focus moves
+;; into another window `point' jumps, while `mark' stays in place. So we need to
+;; manually manage selections per window. The selected window owns the selection
+;; in the buffer. The other windows that show the buffer keep theirs in the
+;; window parameter `hel--selection' until they are selected again.
+;;
+;; The owner changes around a command, in three steps:
+;;
+;; 1. `hel--pre-command-hook' takes a snapshot of the selection of the
+;;    current buffer into `hel--selection-record'.
+;;
+;; 2. The command runs. It may select another window, and it may change the
+;;    selection too: a mouse click deactivates the mark.
+;;
+;; 3. `hel--post-command-hook' checks whether the selected window is still the
+;;    owner. If it is not, `hel--switch-selection-owner' saves the snapshot in
+;;    the window that the user left. Then it decides which selection the new
+;;    window gets:
+;;
+;;    - The `mark' and `mark-active' are the same as in the snapshot. Then the
+;;      command only moved the user into another window and the new window gets
+;;      back the selection that it remembers.
+;;
+;;    - The `mark' or `mark-active' differs from the snapshot. Then the command
+;;      made a selection of its own, for example a command that moves into
+;;      another window and selects a word there. This selection stays.
+;;
+;;    Then the new window becomes the owner. The window that the user left
+;;    stores the snapshot.
 
-(defvar-local hel--cursor-hidden? nil
-  "Whether the major mode of the current buffer hides the cursor.")
+(cl-defstruct (hel--window-selection
+               (:constructor hel--window-selection-create)
+               (:copier nil))
+  "The selection that a window saves while it is not the owner.
+BUFFER is the buffer that the selection belongs to. POINT is a marker
+at the point of the window, and MARK a marker at the mark. ACTIVE and
+EXTENDING are the values of `mark-active' and `hel-extend-selection'."
+  buffer point mark active extending)
 
-(defun hel--check-if-cursor-is-hidden ()
-  "Remember whether the major mode of the current buffer hides the cursor."
-  (setq hel--cursor-hidden? (and (local-variable-p 'cursor-type)
-                                 (null cursor-type))))
+(defun hel--switch-selection-owner ()
+  "Make the selected window the owner of the current buffer's selection.
+When ownership changes, save the selection in the previous owner's window
+parameter `hel--selection', then restore the selection saved by the newly
+selected window.
 
-(defun hel-update-cursor ()
-  "Update the main cursor appearance in the selected window according to
-current Hel state."
-  (when (and (eq (window-buffer) (current-buffer))
-             hel-local-mode
-             (not hel--cursor-hidden?))
-    (when-let* ((x (hel-state-property hel-state :cursor)))
-      (if (proper-list-p x)
-          (mapc #'hel-set-cursor x)
-        (funcall #'hel-set-cursor x)))))
+Do not restore a saved selection if the command has changed the mark or its
+active state; this preserves selections made by the command. If the previous
+owner is no longer live or no longer displays this buffer, its selection cannot
+be saved. A window with no saved selection, or one whose point has moved since,
+gets no active selection, and the mark stays where it is. A buffer that has
+never had an owner keeps its selection."
+  (let ((window (selected-window))
+        (owner hel--selection-owner)
+        (buffer (current-buffer)))
+    (when (eq (window-buffer window) buffer)
+      (when owner
+        ;; A record of another buffer says nothing about this one: the
+        ;; command did not touch the selection of this buffer.
+        (-let [(mark active? extending?)
+               (if (eq (car hel--selection-record) buffer)
+                   (cdr hel--selection-record)
+                 (list (mark t) mark-active hel-extend-selection))]
+          (when (and (window-live-p owner)
+                     (eq (window-buffer owner) buffer))
+            (hel--save-window-selection owner mark active? extending?))
+          ;; The `mark' and `mark-active' are the same as in the snapshot.
+          ;; Then the command only moved the user into another window and the
+          ;; new window gets back the selection that it remembers.
+          (when (and (eql mark (mark t))
+                     (eq active? mark-active))
+            (hel--restore-window-selection window))))
+      (hel--forget-window-selection window)
+      (setq hel--selection-owner window))))
 
-(defun hel-set-cursor (arg)
-  "Set the main cursor's apperance.
-ARG may be a cursor type as per `cursor-type', a color string as passed
-to `set-cursor-color', a face the `:background' attribute of which will be used,
-or a function with no arguments that returns any of above."
-  (cond ((facep arg)
-         (hel--set-cursor-color (face-background arg nil t)))
-        ((stringp arg)
-         (hel--set-cursor-color arg))
-        ((functionp arg)
-         (-some-> (ignore-errors (funcall arg))
-           (hel-set-cursor)))
-        (t
-         (setq cursor-type arg))))
+(defun hel--save-window-selection (window mark active? extending?)
+  "Save in WINDOW the selection of the current buffer.
+The selection is the point of WINDOW and MARK, a position or nil.
+ACTIVE? says whether the region is active, and EXTENDING? whether
+motions extend the selection."
+  (let ((saved (or (window-parameter window 'hel--selection)
+                   (set-window-parameter
+                    window 'hel--selection
+                    (hel--window-selection-create :point (make-marker)
+                                                  :mark (make-marker))))))
+    (setf (hel--window-selection-buffer saved) (current-buffer))
+    (setf (hel--window-selection-active saved) active?)
+    (setf (hel--window-selection-extending saved) extending?)
+    (set-marker (hel--window-selection-point saved) (window-point window))
+    (set-marker (hel--window-selection-mark saved) mark)))
 
-;;;; Update cursor color on theme change
+(defun hel--window-selection (window)
+  "Return the selection of WINDOW in the current buffer.
+WINDOW must show the current buffer. Use the buffer's selection when WINDOW
+is selected or owns that selection. Otherwise use WINDOW's saved selection
+if it belongs to this buffer and its point matches WINDOW's point. Without
+that match, return a bare cursor at WINDOW's point: the saved mark would
+describe a selection that the user never made."
+  (let ((pos (window-point window))
+        (saved (window-parameter window 'hel--selection)))
+    (cond ((or (eq window (selected-window))
+               (eq window hel--selection-owner))
+           (hel--selection-from pos (mark t) (region-active-p)))
+          ((and saved
+                (eq (hel--window-selection-buffer saved) (current-buffer))
+                (eql (marker-position (hel--window-selection-point saved)) pos))
+           (hel--selection-from pos
+                                (marker-position (hel--window-selection-mark saved))
+                                (hel--window-selection-active saved)))
+          (t (hel--selection-from pos nil nil)))))
 
-(defun hel--set-cursor-color (color)
-  ;; Cursor color can only be set for each frame but not for each buffer, also
-  ;; `modify-frame-parameters' forces a redisplay, so only call it when the
-  ;; color actually changes.
-  (unless (equal color (frame-parameter nil 'cursor-color))
-    (modify-frame-parameters (selected-frame) `((cursor-color . ,color)))))
+(defun hel--restore-window-selection (window)
+  "Give the current buffer the selection saved in WINDOW.
+The saved selection is out of date when it belongs to another buffer, or
+when the point of WINDOW has moved since it was saved: with the old mark,
+the moved point would make a selection that the user never made. Without
+an up-to-date saved selection the region is inactive and motions do not
+extend, but the mark stays where it is."
+  (let* ((saved (window-parameter window 'hel--selection))
+         (valid? (and saved
+                      (eq (hel--window-selection-buffer saved)
+                          (current-buffer))
+                      (eql (marker-position (hel--window-selection-point saved))
+                           (window-point window))))
+         ;; The region of the buffer is the region of another window, so it
+         ;; must not become the primary selection.
+         (select-active-regions nil)
+         (was-extending? hel-extend-selection))
+    (deactivate-mark)
+    (setq hel-extend-selection nil)
+    (when valid?
+      (set-marker (mark-marker)
+                  (marker-position (hel--window-selection-mark saved)))
+      (setq hel-extend-selection (hel--window-selection-extending saved))
+      (when (hel--window-selection-active saved)
+        (activate-mark)))
+    ;; The color of the cursor shows whether motions extend.
+    (unless (eq was-extending? hel-extend-selection)
+      (hel-set-emacs-cursor))))
 
-(defun hel--update-main-cursor-color (color)
-  (set-face-attribute 'hel-normal-state-main-cursor nil :background color)
-  (hel-update-cursor))
+(defun hel--forget-window-selection (window)
+  "Forget the selection saved in WINDOW."
+  ;; A remembered selection holds markers, and every marker slows down the
+  ;; edits of its buffer.
+  (when-let* ((saved (window-parameter window 'hel--selection)))
+    (setf (hel--window-selection-buffer saved) nil)
+    (set-marker (hel--window-selection-point saved) nil)
+    (set-marker (hel--window-selection-mark saved) nil)))
 
-(hel-advice-add 'set-cursor-color :after #'hel--update-main-cursor-color)
+;;; Multiple-cursor policies
+;;;; Defaults
 
-(defun hel--on-theme-change (_theme)
-  (hel--update-main-cursor-color (face-background 'cursor)))
+(defun hel-set-unsupported-command (symbol)
+  "Prevent command from being executed while there are multiple cursors."
+  (hel-advice-add symbol :around #'hel--unsupported-a)
+  (put symbol 'hel-unsupported t))
+
+(defun hel--unsupported-a (orig-fun &rest args)
+  "Prevent command from being executed while there are multiple cursors."
+  (unless (and hel-multiple-cursors-mode
+               (called-interactively-p 'any))
+    (apply orig-fun args)))
+
+(defun hel-set-multiple-cursors-command (symbol)
+  "Mark command to be executed for all cursors."
+  (put symbol 'multiple-cursors t))
+
+(defun hel-set-single-cursor-command (symbol)
+  "Mark command to be executed only for main cursor."
+  (put symbol 'multiple-cursors nil))
+
+;; Execute following commands for ALL cursor.
+(mapc #'hel-set-multiple-cursors-command
+      '(append-next-kill
+        back-to-indentation
+        backward-char
+        backward-delete-char-untabify
+        backward-kill-word
+        backward-list
+        backward-paragraph
+        backward-sexp
+        backward-word
+        beginning-of-line
+        capitalize-word
+        comment-dwim             ; gc
+        default-indent-new-line
+        delete-backward-char
+        delete-blank-lines
+        delete-char
+        delete-forward-char
+        downcase-word
+        end-of-line
+        eval-defun
+        eval-expression
+        exchange-point-and-mark
+        fill-region              ; gq
+        forward-char
+        forward-list
+        forward-paragraph
+        forward-sexp
+        forward-word
+        hippie-expand
+        indent-region            ; =
+        indent-rigidly-left      ; >
+        indent-rigidly-right     ; <
+        insert-char              ; C-x 8 RET
+        join-line
+        just-one-space
+        keyboard-quit            ; C-g
+        kill-line
+        kill-region
+        kill-ring-save
+        kill-whole-line
+        kill-word
+        left-char
+        left-word
+        move-beginning-of-line
+        move-end-of-line
+        newline
+        newline-and-indent
+        next-line
+        org-cycle
+        org-delete-backward-char
+        org-force-self-insert
+        org-indent-region
+        org-metaup
+        org-return
+        org-self-insert-command
+        previous-line
+        quoted-insert            ; C-q
+        repeat
+        right-char
+        right-word
+        self-insert-command
+        set-mark-command
+        transpose-chars
+        transpose-lines
+        transpose-paragraphs
+        transpose-regions
+        transpose-sexps
+        upcase-word
+        yank
+        yank-pop
+        zap-to-char))
+
+;; Execute following commands only for MAIN cursor.
+(mapc #'hel-set-single-cursor-command
+      '(browse-url-at-point      ; gx
+        delete-other-windows
+        describe-bindings
+        describe-function
+        describe-mode
+        describe-prefix-bindings
+        digit-argument
+        edebug-next-mode
+        eval-buffer
+        exit-minibuffer
+        find-file-at-point       ; gf
+        hel-normal-state         ; <escape>
+        kill-buffer-and-window
+        minibuffer-complete-and-exit
+        mouse-drag-region
+        mouse-set-point
+        mwheel-scroll
+        negative-argument
+        other-window
+        quit-window
+        repeat-complex-command
+        save-buffer
+        scroll-down-command
+        scroll-up-command
+        split-window-below
+        split-window-right
+        tab-bar-mouse-down-1
+        tab-next
+        tab-previous
+        toggle-frame-fullscreen
+        toggle-input-method
+        top-level
+        undefined
+        undo
+        undo-redo
+        undo-fu-only-redo
+        undo-fu-only-undo
+        undo-tree-redo
+        undo-tree-undo
+        universal-argument
+        universal-argument-more
+        view-echo-area-messages
+        windmove-down
+        windmove-left
+        windmove-right
+        windmove-up))
+
+;;;; User choices
+
+(defun hel--prompt-for-unknown-command (command)
+  "Ask the user whether the COMMAND should be executed for all cursors or not,
+and remember the choice.
+
+Return t if COMMMAND should be executed for all cursors."
+  (let ((for-all? (ignore-error quit ;; treat "C-g" as answer "no"
+                    (y-or-n-p (format "Do %S for all cursors?" command)))))
+    (put command 'multiple-cursors for-all?)
+    (if for-all?
+        (push command hel-commands-to-run-for-all-cursors)
+      (push command hel-commands-to-run-once))
+    (hel-save-whitelists-into-file)
+    for-all?))
+
+(defun hel-load-whitelists ()
+  "Load `hel-whitelist-file' file if not yet."
+  (unless hel--whitelist-file-loaded
+    (load hel-whitelist-file 'noerror 'nomessage)
+    (setq hel--whitelist-file-loaded t)
+    (-each hel-commands-to-run-for-all-cursors #'hel-set-multiple-cursors-command)
+    (-each hel-commands-to-run-once #'hel-set-single-cursor-command)))
+
+(defun hel--dump-whitelist (list-symbol)
+  "Insert (setq \\='LIST-SYMBOL LIST-VALUE) into current buffer."
+  (cl-symbol-macrolet ((value (symbol-value list-symbol)))
+    (insert "(setq " (symbol-name list-symbol) "\n"
+            "      '(")
+    (newline-and-indent)
+    (set list-symbol (-> value (sort (lambda (x y)
+                                       (string< (symbol-name x)
+                                                (symbol-name y))))))
+    (-each value (lambda (cmd)
+                   (insert (format "%S" cmd))
+                   (newline-and-indent)))
+    (insert "))")
+    (newline)))
+
+(defun hel-save-whitelists-into-file ()
+  "Save users preferences which commands to execute for one cursor
+and which for all to `hel-whitelist-file' file."
+  (with-temp-file hel-whitelist-file
+    (emacs-lisp-mode)
+    (insert ";; -*- mode: emacs-lisp; lexical-binding: t -*-")
+    (newline)
+    (insert ";; This file is automatically generated by Hel.")
+    (newline)
+    (insert ";; It keeps track of your preferences for running commands with multiple cursors.")
+    (newline)
+    (newline)
+    (hel--dump-whitelist 'hel-commands-to-run-for-all-cursors)
+    (newline)
+    (hel--dump-whitelist 'hel-commands-to-run-once)))
 
 ;;; .
 (provide 'hel-core)
