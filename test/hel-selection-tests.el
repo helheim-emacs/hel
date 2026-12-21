@@ -130,6 +130,18 @@ selection, when the head crosses it in either direction."
       (should (equal (list before arg (and hel-extend-selection t))
                      (list before arg after))))))
 
+(ert-deftest hel-command-takes-extend ()
+  "A command called from Lisp uses its EXTEND argument, not the flag."
+  (hel-test-with #'fundamental-mode "|foo bar baz"
+    (hel-mode 1)
+    (let ((hel-extend-selection nil))
+      (hel-forward-word-start 1 t)
+      (hel-forward-word-start 1 t)
+      (should (equal (hel-test-selection) "foo bar ")))
+    (let ((hel-extend-selection t))
+      (hel-forward-word-start 1 nil)
+      (should (equal (hel-test-selection) "baz")))))
+
 (ert-deftest hel-selection-shape ()
   (hel-test-with #'fundamental-mode hel-selection-tests--text
     (hel-select (cons 3 7) -1)

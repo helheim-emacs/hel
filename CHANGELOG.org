@@ -13,7 +13,32 @@
 
   The =C-hjkl= keys are bound only when ~hel-want-C-hjkl-keys~ is non-nil.
 
+- ~hel-backward-word-end~ and ~hel-backward-WORD-end~ select back to the end
+  of the previous word or WORD, as =ge= and =gE= in Vim. No key is bound to
+  them.
+
+- Function, class, argument and comment text objects: =mif= / =maf=,
+  =mit= / =mat=, =mia= / =maa=, =mic= / =mac=, and the motions =]f= / =[f=,
+  =]t= / =[t=, =]a= / =[a=, =]c= / =[c=.
+  On Emacs 31 they use tree-sitter queries, which Hel ships in the
+  =queries= directory and which derive from the queries of Helix.
+
+- Entry text object: =mie= / =mae= and the motions =]e= / =[e=. An entry is
+  one element of a data structure: an element of a list, a key with its
+  value in a dictionary, or a field of a struct. It needs Emacs 31 and
+  a tree-sitter parser. A package recipe must include this directory:
+  ~:files (:defaults "queries")~. Without a query, the function and comment
+  objects use the syntax table, as before.
+
+- Without a tree-sitter query, =mia= / =maa= and =]a= / =[a= find the
+  arguments with the syntax table: an argument is the text between two
+  commas in parentheses. So they work on Emacs 29 and 30 and in modes
+  without a parser. Lisp modes have no such arguments.
+
 ** Changed
+- Two-string pair searches default to the enclosing defun or paragraph.
+  A producer can still set its own limits or search the whole buffer.
+
 - =p= and =P= on the line selection of one empty line, which =x= makes,
   put the text into that line as into a gap between paragraphs: one empty
   line stays above the text and one below. The text loses the newlines at
@@ -123,6 +148,20 @@
   starts before that newline. Helix goes to the next line here; use =o= for
   that.
 
+- Motions start from the cursor character, as in Helix: =w=, =b=, =e=,
+  their WORD forms, =]= and =[=, ={= and =}=, and =f=, =t=, =F= and =T=. The
+  selection takes the cursor character in, so =b= on the last letter of
+  a word selects the whole word. When the cursor character is a step of its
+  own, the motion goes on after it, so =w= on the space before a word
+  selects the word, and =t= skips the character right after the cursor.
+  All of them except =f=, =t=, =F= and =T= also start at the head
+  character of a selection, so =w= after =e= on =foo bar= selects =o =.
+  When nothing lies ahead, the selection stays.
+
+- Blanks at the edge of the buffer are a step of the word motions, as in
+  Helix: =b= on the first word of =    Jump= selects the four blanks, and
+  =e= on the last word of =foo   = selects the three.
+
 - =R= without a selection leaves the pasted text selected forward, so the
   cursor ends on its last character.
 
@@ -150,6 +189,9 @@
   ~hel-selections~ and ~hel-set-selections~, which read and
   write every cursor as a value (ID . SELECTION).
 
+- ~hel-mark-inner-legacy-quoted~ and ~hel-mark-a-legacy-quoted~ are removed.
+  In Emacs Lisp, =mi`= and =mi'= select the text between =`= and ='=.
+
 - =]d= and =[d= go to the next and the previous error or diagnostic
   (~next-error~, ~previous-error~). =]e= and =[e= select entries.
 
@@ -174,6 +216,19 @@
   that applied a look to the cursor is renamed to ~hel--apply-cursor-look~ and
   is internal.
 
+- Only commands read the variable ~hel-extend-selection~, which =v= sets. A
+  command reads it in its ~interactive~ form and takes it as the optional
+  argument EXTEND, so Lisp code can call a motion such as
+  ~hel-forward-word-start~ in either mode. The helpers below the commands
+  take EXTEND as a required argument: ~hel-move-to-pos~,
+  ~hel-move-onto-char~ and ~hel-mark-to-thing-edge~. ~hel-maybe-set-mark~
+  and ~hel-maybe-deactivate-mark~ are removed. Use ~hel-move-to-pos~. Only
+  the command ~hel-extend-selection~ and the change of state change the
+  variable. The variable and the command share one name, as a minor mode
+  and its variable do, and the command reads its argument as a minor mode
+  does: ~toggle~ toggles, zero or a negative number disables, and anything
+  else enables.
+
 - The Hel API says "selection" for a selection as a value. ~hel-region~ and
   ~hel-save-region~ are renamed to ~hel-selection~ and ~hel-save-selection~.
 
@@ -196,6 +251,30 @@
   ~hel-trim-whitespace-from-range~, ~hel-invert-case-in-range~,
   ~hel-replace-chars~, ~hel-read-char-and-replace~ and ~hel-range-visible-p~
   take a range ~(BEGIN . END)~.
+
+- =mif= selects the whole function with its signature, as before, also in
+  tree-sitter modes. Helix's =mif= selects only the body.
+
+- ~hel-mark-around-sentence~ takes a count instead of a thing. The functions
+  ~hel-mark-inner-thing~, ~hel-mark-a-thing~, ~hel-bounds-of-count-things-at-point~
+  and ~hel-bounds-of-complement-of-thing-at-point~ are removed. A package defines
+  its own kind of object as a thing: a symbol whose property ~hel-thing-sources~
+  lists where its objects come from. Its commands call ~hel-mark-text-object~
+  and ~hel-mark-to-thing-edge~, and a rule that holds for one kind is a method
+  of a ~hel-thing-~ generic function.
+
+- A producer returns each thing that it finds as a ~hel-thing-instance~
+  struct instead of a plist. Build one with ~hel-thing-instance-create~, and
+  read it with ~hel-thing-instance-begin~ and ~hel-thing-instance-end~. The
+  slot ~data~ holds what the producer keeps about the thing, and only the
+  methods of that producer read it with ~hel-thing-instance-data~.
+  ~hel-thing-instance-bounds~ returns its range, and
+  ~hel-thing-instance-edge~ returns its ~:begin~ or ~:end~ edge.
+
+- ~hel-thing-owning~ is renamed to ~hel-thing-nearest~. ~hel-thing-at~
+  returns only a thing that holds the character at the position, and
+  ~hel-thing-under~ is removed: call ~hel-thing-at~ at the position, or at
+  the one before it.
 
 ** Fixed
 - =C-p= with several cursors gives each cursor the shape of its own paste.

@@ -374,7 +374,15 @@ inside a pair it goes to the closing bracket."
   ("foo|  bar" "w" "foo^  |bar")
   ;; A word ends at punctuation.
   ("|foo.bar" "w" "^foo|.bar")
-  ("foo|.bar" "w" "foo^.|bar")
+  ;; The cursor character counts as passed, unless a word or a gap ends
+  ;; right past it: then the motion goes on after it.
+  ("foo|.bar" "w" "foo.^bar|")
+  ("foo| bar baz" "w" "foo ^bar |baz")
+  ("fo|o bar" "w" "foo| bar")
+  ;; Helix selects "h " here: it takes the head character in.
+  ("^oh| oh" "w" "oh| oh")
+  ("- |helix   Cursor" "ew" "- helix^   |Cursor")
+  ("fo|o  bar" "W" "foo^  |bar")
   ("|foo-bar baz" "w" "^foo|-bar baz")
   ;; The motion starts on the next line when point is at the end of a line.
   ("foo|\nbar baz" "w" "foo\n^bar |baz")
@@ -385,8 +393,10 @@ inside a pair it goes to the closing bracket."
   ("foo |bar" "w" "foo ^bar|")
   ("foo bar|" "w" "foo bar|")
   ;; Count.
-  ("|a b c d e" "3w" "^a b c |d e")
-  ("|a b c d e" "2w" "^a b |c d e")
+  ("|aa b c d e" "3w" "^aa b c |d e")
+  ("|aa b c d e" "2w" "^aa b |c d e")
+  ;; A word of one letter ends right past the cursor character.
+  ("|a b c d e" "2w" "a^ b |c d e")
   ;; A second motion starts a new selection from the end of the first.
   ("|foo bar baz" "ww" "foo ^bar |baz")
   ("|foo bar baz" "www" "foo bar ^baz|"))
@@ -401,10 +411,12 @@ inside a pair it goes to the closing bracket."
 
 (hel-test-table motion-b
   ("foo bar|" "b" "foo |bar^")
-  ("foo ba|r" "b" "foo |ba^r")
+  ;; The cursor character counts as passed, so `b' takes it in.
+  ("foo ba|r" "b" "foo |bar^")
+  ("foo |bar" "b" "|foo ^bar")
   ("foo |bar" "b" "|foo ^bar")
   ("foo.bar|" "b" "foo.|bar^")
-  ("foo.|bar" "b" "foo|.^bar")
+  ("foo.|bar" "b" "foo|.bar")
   ;; The motion starts on the previous line when point is at a line start.
   ("foo bar\n|baz" "b" "foo |bar^\nbaz")
   ("a b c d e|" "3b" "a b |c d e^")
@@ -413,7 +425,7 @@ inside a pair it goes to the closing bracket."
 
 (hel-test-table motion-B
   ("a-b c-d|" "B" "a-b |c-d^")
-  ("a-b c-|d" "B" "a-b |c-^d")
+  ("a-b c-|d" "B" "a-b |c-d^")
   ("a-b |c-d" "B" "|a-b ^c-d")
   ("a.b c.d e.f|" "2B" "a.b |c.d e.f^")
   ("a-b\n|c-d" "B" "|a-b^\nc-d"))
@@ -421,17 +433,20 @@ inside a pair it goes to the closing bracket."
 (hel-test-table motion-e
   ("|foo bar" "e" "^foo| bar")
   ("f|oo bar" "e" "f^oo| bar")
-  ("foo| bar" "e" "foo^ bar|")
+  ;; From the blank before a word, `e' leaves the blank out.
+  ("foo| bar" "e" "foo ^bar|")
+  ("foo|  bar" "e" "foo^  bar|")
   ("|foo.bar" "e" "^foo|.bar")
-  ("foo|.bar" "e" "foo^.|bar")
-  ("|a b c d" "2e" "^a b| c d")
+  ;; The cursor character is a word of its own, so `e' goes on after it.
+  ("foo|.bar" "e" "foo.^bar|")
+  ("|a b c d" "2e" "a^ b c| d")
   ("|foo bar baz" "ee" "foo^ bar| baz")
   ("foo|\nbar baz" "e" "foo\n^bar| baz")
   ("foo bar|" "e" "foo bar|"))
 
 (hel-test-table motion-E
   ("|foo-bar baz" "E" "^foo-bar| baz")
-  ("foo-bar| baz" "E" "foo-bar^ baz|")
+  ("foo-bar| baz" "E" "foo-bar ^baz|")
   ("|a.b c.d e" "2E" "^a.b c.d| e")
   ("foo|\nbar-baz qux" "E" "foo\n^bar-baz| qux"))
 
@@ -501,16 +516,52 @@ inside a pair it goes to the closing bracket."
 ;;; Motions: line ends and buffer ends
 
 (hel-test-table motion-line-ends
-  ("  foo b|ar\nbaz" "gh" "|  foo b^ar\nbaz")
+  ;; Inside a word the cursor character goes into the selection.
+  ("  foo b|ar\nbaz" "gh" "|  foo ba^r\nbaz")
   ("  foo b|ar\nbaz" "gl" "  foo b^ar|\nbaz")
-  ("  foo b|ar\nbaz" "gs" "  |foo b^ar\nbaz")
+  ("  foo b|ar\nbaz" "gs" "  |foo ba^r\nbaz")
+  ;; A word that ends right past the cursor character keeps it.
+  ("  foo |bar\nbaz" "gh" "|  foo ^bar\nbaz")
+  ("  foo ba|r x\nbaz" "gl" "  foo bar^ x|\nbaz")
+  ;; A forward selection gives what a bare cursor on its head gives.
+  ("  foo ^ba|r\nbaz" "gh" "|  foo ba^r\nbaz")
+  ("^xx| abc yy" "gl" "xx^ abc yy|")
+  ("x|x abc yy" "gl" "xx^ abc yy|")
+  ;; On the last character of the line the cursor stays.
+  ("foo ba|r\nbaz" "gl" "foo ba|r\nbaz")
   ("|  foo" "gs" "^  |foo")
   ;; Already at the target there is no selection.
   ("|foo" "gh" "|foo")
   ("foo|" "gl" "foo|")
   ;; `v' keeps the start of the selection.
   ("fo|o bar" "v l gl" "fo^o bar|")
-  ("foo b|ar" "v h gh" "|foo b^ar"))
+  ("foo b|ar" "v h gh" "|foo ba^r"))
+
+(hel-test-table motion-line-singletons
+  ;; A complete one-char word or punctuation step stays in the selection.
+  ("|A preview selection." "gl" "^A preview selection.|")
+  ("A preview selection|." "gh" "|A preview selection.^")
+  ("A preview selection|." "gs" "|A preview selection.^")
+  ("foo |a bar" "gl" "foo ^a bar|")
+  ("foo |a bar" "gh" "|foo a^ bar")
+  ("foo|, bar" "gl" "foo^, bar|")
+  ("foo|, bar" "gh" "|foo,^ bar")
+  ("foo|. bar" "gl" "foo^. bar|")
+  ("foo|. bar" "gh" "|foo.^ bar")
+  ("foo| bar" "gl" "foo^ bar|")
+  ("foo| bar" "gh" "|foo ^bar")
+  ;; The same head character gives the same result with a selection.
+  ("^A| preview selection." "gl" "^A preview selection.|")
+  ("foo^,| bar" "gh" "|foo,^ bar")
+  ;; Extending still preserves the original anchor.
+  ("foo |a bar" "v gl" "foo ^a bar|")
+  ("foo |a bar" "v gh" "|foo a^ bar"))
+
+(hel-test-table motion-line-head
+  ;; Point after a selected newline belongs to a different line than the head.
+  ("^abc\n|  def" "gh" "|abc\n^  def")
+  ("^  abc\n|  def" "gs" "  |abc\n^  def")
+  ("^abc\n|  def" "gl" "abc|\n  def"))
 
 (hel-test-table motion-buffer-ends
   ("a\nb|\nc" "gg" "|a\nb\nc")
@@ -521,7 +572,7 @@ inside a pair it goes to the closing bracket."
   ("a\n^b|\nc" "G" "a\nb\nc|")
   ;; With `v' the selection extends.
   ("a\nb|\nc" "vG" "a\nb^\nc|")
-  ("a\nb|\nc" "vgg" "|a\nb^\nc")
+  ("a\nb|\nc" "vgg" "|a\nb\n^c")
   ;; `G' with a number goes to that line.
   ("|a\nb\nc\nd" "3G" "a\nb\n|c\nd")
   ("a\nb\nc|\nd" "1G" "|a\nb\nc\nd")
@@ -534,13 +585,13 @@ inside a pair it goes to the closing bracket."
 (hel-test-table motion-paragraph
   ("|aa\nbb\n\ncc\ndd\n" "}" "^aa\nbb\n\n|cc\ndd\n")
   ("a|a\nbb\n\ncc\ndd\n" "}" "a^a\nbb\n\n|cc\ndd\n")
-  ("aa\nbb\n\ncc\nd|d\n" "{" "aa\nbb\n\n|cc\nd^d\n")
+  ("aa\nbb\n\ncc\nd|d\n" "{" "aa\nbb\n\n|cc\ndd^\n")
   ("aa\nbb\n\n|cc\ndd\n" "{" "|aa\nbb\n\n^cc\ndd\n")
   ("|a\n\nb\n\nc\n" "2}" "^a\n\nb\n\n|c\n")
-  ("a\n\nb\n\nc|\n" "2{" "a\n\n|b\n\nc^\n")
+  ("a\n\nb\n\nc|\n" "2{" "a\n\n|b\n\nc\n^")
   ;; `]p' and `[p' run the same commands as `}' and `{'.
   ("|aa\nbb\n\ncc\ndd\n" "]p" "^aa\nbb\n\n|cc\ndd\n")
-  ("aa\nbb\n\ncc\nd|d\n" "[p" "aa\nbb\n\n|cc\nd^d\n")
+  ("aa\nbb\n\ncc\nd|d\n" "[p" "aa\nbb\n\n|cc\ndd^\n")
   ;; `v' keeps the start of the selection.
   ("|a\n\nb\n\nc\n" "v}}" "^a\n\nb\n\n|c\n")
   ;; At the edge of the buffer the cursor stays.
@@ -555,10 +606,12 @@ inside a pair it goes to the closing bracket."
   ("(defun a ()\n  |1)\n\n(defun b ()\n  2)\n"
    "]f" "(defun a ()\n  ^1)\n|\n(defun b ()\n  2)\n")
   ("(defun a ()\n  1)\n\n(defun b ()\n  |2)\n"
-   "[f" "(defun a ()\n  1)\n\n|(defun b ()\n  ^2)\n")
+   "[f" "(defun a ()\n  1)\n\n|(defun b ()\n  2^)\n")
   ("|\n(defun a ()\n  1)\n" "]f" "\n^(defun a ()\n  1)\n|")
+  ;; On the newline that ends a function, that newline is a step of its
+  ;; own, so the motion goes on to the next function.
   ("(defun a ()\n  1)|\n\n(defun b ()\n  2)\n"
-   "]f" "(defun a ()\n  1)^\n|\n(defun b ()\n  2)\n")
+   "]f" "(defun a ()\n  1)\n\n^(defun b ()\n  2)\n|")
   (:mode c-mode "int foo(void)\n{\n  |return 1;\n}\n\nint bar(void)\n{\n  return 2;\n}\n"
          "]f" "int foo(void)\n{\n  ^return 1;\n}\n|\nint bar(void)\n{\n  return 2;\n}\n")
   (:mode python-mode "def a():\n    |return 1\n\n\ndef b():\n    return 2\n"
@@ -567,10 +620,10 @@ inside a pair it goes to the closing bracket."
 (hel-test-table motion-sentence
   ("|One two.  Three four.  Five." "]s" "^One two.|  Three four.  Five.")
   ("One |two.  Three four.  Five." "]s" "One ^two.|  Three four.  Five.")
-  ("One two.  Three |four.  Five." "[s" "One two.  |Three ^four.  Five.")
+  ("One two.  Three |four.  Five." "[s" "One two.  |Three f^our.  Five.")
   ("|One two.  Three four.  Five." "2]s" "^One two.  Three four.|  Five.")
   ("|One two.  Three four.  Five." "].]." "One two.  ^Three four.|  Five.")
-  ("One two.  Three |four.  Five." "[." "One two.  |Three ^four.  Five."))
+  ("One two.  Three |four.  Five." "[." "One two.  |Three f^our.  Five."))
 
 (hel-test-table motion-page
   ("|a\n\f\nb\n\f\nc" "]l" "a\n\f|\nb\n\f\nc")
@@ -1361,7 +1414,8 @@ which runs last, pastes into its line."
   ("foo b|ar baz" "miw" "foo ^bar| baz")
   ("foo b|ar baz" "mw" "foo ^bar| baz")
   ("foo |bar baz" "miw" "foo ^bar| baz")
-  ("foo bar| baz" "miw" "foo ^bar| baz")
+  ;; The cursor character is the space, a gap before baz.
+  ("foo bar| baz" "miw" "foo bar ^baz|")
   ("foo b|ar baz" "maw" "foo ^bar |baz")
   ;; At the end of a line `maw' takes the space before the word.
   ("foo b|ar" "maw" "foo^ bar|")
@@ -1370,8 +1424,8 @@ which runs last, pastes into its line."
   ;; Punctuation is a separate word.
   ("foo.b|ar.baz" "miw" "foo.^bar|.baz")
   ("foo-b|ar baz" "miw" "foo-^bar| baz")
-  ;; On the blanks after a word `miw' takes that word.
-  ("foo |  bar" "miw" "^foo|   bar")
+  ;; On the blanks between two words `miw' takes the word after them.
+  ("foo |  bar" "miw" "foo   ^bar|")
   ;; A selected character right after a comment finds that comment, as
   ;; a cursor without a selection does.
   (:mode emacs-lisp-mode ";; note\n|foo" "mic" "|;; note\n^foo")
@@ -2799,6 +2853,7 @@ BEFORE is a function that runs before the keys."
 (hel-behaviour-law right "fo#o bar" "l")
 (hel-behaviour-law left "fo#o bar" "h")
 (hel-behaviour-law down "fo#o\nbar" "j")
+(hel-behaviour-law word "fo#o bar baz" "w")
 (hel-behaviour-law line "fo#o\nbar" "x")
 (hel-behaviour-law replace-char "fo#o bar" "r z")
 (hel-behaviour-law case "fo#o bar" "~")

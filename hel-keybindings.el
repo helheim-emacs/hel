@@ -30,6 +30,7 @@
 ;;; Code:
 
 (require 'hel-core)
+(require 'hel-text-objects)
 (require 'hel-commands)
 (require 'hel-scroll)
 (require 'pcre2el)
@@ -98,8 +99,8 @@ use it."
   "G"   #'hel-end-of-buffer
   "}"   #'hel-forward-paragraph
   "{"   #'hel-backward-paragraph
-  "] p" #'hel-forward-paragraph-end
-  "[ p" #'hel-backward-paragraph-end
+  "] p" #'hel-forward-paragraph
+  "[ p" #'hel-backward-paragraph
   "] s" #'hel-mark-sentence-forward
   "[ s" #'hel-mark-sentence-backward
   "] ." #'hel-mark-sentence-forward
@@ -223,15 +224,30 @@ use it."
   ;; Node selection
 
   ;; Text objects
-  "m f"   #'hel-mark-inner-function
-  "m i f" #'hel-mark-inner-function
-  "m a f" #'hel-mark-a-function
-  "] f" #'hel-mark-function-forward
-  "[ f" #'hel-mark-function-backward
-  "] e" #'next-error
-  "[ e" #'previous-error
-)
-
+  "m f"   #'hel-mark-function
+  "m i f" #'hel-mark-function
+  "m a f" #'hel-mark-around-function
+  "] f"   #'hel-mark-function-forward
+  "[ f"   #'hel-mark-function-backward
+  "m t"   #'hel-mark-class
+  "m i t" #'hel-mark-class
+  "m a t" #'hel-mark-around-class
+  "] t"   #'hel-mark-class-forward
+  "[ t"   #'hel-mark-class-backward
+  "m A"   #'hel-mark-argument
+  "m i a" #'hel-mark-argument
+  "m a a" #'hel-mark-around-argument
+  "] a"   #'hel-mark-argument-forward
+  "[ a"   #'hel-mark-argument-backward
+  "m i e" #'hel-mark-entry
+  "m a e" #'hel-mark-around-entry
+  "] e"   #'hel-mark-entry-forward
+  "[ e"   #'hel-mark-entry-backward
+  "m c"   #'hel-mark-comment
+  "m i c" #'hel-mark-comment
+  "m a c" #'hel-mark-around-comment
+  "] c"   #'hel-mark-comment-forward
+  "[ c"   #'hel-mark-comment-backward)
 
 ;;;; Keys active while there are multiple cursors
 
@@ -253,22 +269,22 @@ use it."
 ;;;; Mark commands
 
 (hel-keymap-global-set :state 'normal
-  "m w"   #'hel-mark-inner-word
-  "m i w" #'hel-mark-inner-word
-  "m a w" #'hel-mark-a-word
-  "m W"   #'hel-mark-inner-WORD
-  "m i W" #'hel-mark-inner-WORD
-  "m a W" #'hel-mark-a-WORD
+  "m w"    #'hel-mark-word
+  "m i w"  #'hel-mark-word
+  "m a w"  #'hel-mark-around-word
+  "m W"    #'hel-mark-WORD
+  "m i W"  #'hel-mark-WORD
+  "m a W"  #'hel-mark-around-WORD
   ;; sentence
-  "m ."   #'hel-mark-inner-sentence
-  "m i ." #'hel-mark-inner-sentence
-  "m a ." #'hel-mark-a-sentence
-  "m i s" #'hel-mark-inner-sentence
-  "m a s" #'hel-mark-a-sentence
+  "m ."    #'hel-mark-sentence
+  "m i ."  #'hel-mark-sentence
+  "m a ."  #'hel-mark-around-sentence
+  "m i s"  #'hel-mark-sentence
+  "m a s"  #'hel-mark-around-sentence
   ;; paragraph
-  "m p"   #'hel-mark-inner-paragraph
-  "m i p" #'hel-mark-inner-paragraph
-  "m a p" #'hel-mark-a-paragraph
+  "m p"    #'hel-mark-paragraph
+  "m i p"  #'hel-mark-paragraph
+  "m a p"  #'hel-mark-around-paragraph
 
 
   "m \""   #'hel-mark-inner-double-quoted

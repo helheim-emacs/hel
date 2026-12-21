@@ -35,6 +35,7 @@
 (require 'hel-cursors)
 (require 'hel-lib)
 (require 'hel-core)
+(require 'hel-text-objects)
 (require 'hel-surround)
 (require 'hel-commands)
 
@@ -638,7 +639,41 @@ If cursor is in read-only area, jump to prompt instead of deleting."
   "("   #'hel-mark-sentence-backward)
 
 (hel-keymap-set text-mode-map :state 'insert
-  "C-w" #'hel-delete-backward-word)   ; AUCTeX
+  "C-w" #'hel-delete-backward-word)
+
+;;;; Words in Org, Markdown and TeX
+
+(defun hel--org-word-rules-h ()
+  "Set word rules for Org markup and tables."
+  (setq-local hel-word-rules
+              (hel-word-rules-create
+               ;; Verbatim, code and bold.
+               :fence-pairs (-snoc hel--bracket-pairs
+                                   '(?= . ?=) '(?~ . ?~) '(?* . ?*))
+               :trim-only-pairs (-snoc hel--quote-pairs '(?< . ?>))
+               :separators '(?|))))
+
+(defun hel--markdown-word-rules-h ()
+  "Set word rules for Markdown markup and tables."
+  (setq-local hel-word-rules
+              (hel-word-rules-create
+               ;; Code and emphasis.
+               :fence-pairs (-snoc hel--bracket-pairs '(?` . ?`) '(?* . ?*))
+               :trim-only-pairs (-snoc hel--quote-pairs '(?< . ?>))
+               :separators '(?|))))
+
+(defun hel--tex-word-rules-h ()
+  "Set word rules for TeX inline math."
+  (setq-local hel-word-rules
+              (hel-word-rules-create
+               ;; Dollar signs of TeX inline math.
+               :fence-pairs (-snoc hel--bracket-pairs '(?$ . ?$)))))
+
+(add-hook 'org-mode-hook #'hel--org-word-rules-h)
+(add-hook 'markdown-mode-hook #'hel--markdown-word-rules-h)
+(add-hook 'markdown-ts-mode-hook #'hel--markdown-word-rules-h)  ; Emacs 31
+(add-hook 'tex-mode-hook #'hel--tex-word-rules-h)   ; built-in TeX modes
+(add-hook 'TeX-mode-hook #'hel--tex-word-rules-h)   ; AUCTeX
 
 ;;;; conf-mode
 
@@ -734,14 +769,20 @@ field widgets (like `Custom-mode' or `notmuch-hello-mode')."
   (widget-put (get 'editable-field 'widget-type) :keymap widget-field-keymap))
 
 ;; gl
-(hel-define-command hel-widget-end-of-line ()
+(hel-define-command hel-widget-end-of-line (&optional extend)
   "Move point to end of field or end of line, whichever is first."
   :multiple-cursors t
   :merge-selections t
-  (interactive)
-  (hel-motion-select (point) (progn
-                               (widget-end-of-line)
-                               (point))))
+  (interactive (list hel-extend-selection))
+  (let* ((from (hel-selection-head (hel-selection)))
+         (to (save-excursion
+               (goto-char from)
+               (widget-end-of-line)
+               (point)))
+         (dir (if (< from to) 1 -1))
+         (start (let ((start (hel-motion-start from dir)))
+                  (if (/= start to) start from))))
+    (hel-move-to-pos start to extend)))
 
 ;;;; Xref
 

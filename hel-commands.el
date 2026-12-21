@@ -46,6 +46,7 @@
 (require 'hel-cursors)
 (require 'hel-core)
 (require 'hel-search)
+(require 'hel-text-objects)
 (require 'hel-surround)
 (require 'avy)
 
@@ -145,52 +146,76 @@ are active — works like `hel-expand-line-selection-backward'."
   (hel-next-line (- count) extend))
 
 ;; w
-(hel-define-command hel-forward-word-start (count)
+(hel-define-command hel-forward-word-start (count &optional extend)
   "Move to the COUNT-th next word start."
   :multiple-cursors t
   :merge-selections hel-extend-selection
-  (interactive "p")
-  (hel--forward-word-start 'hel-word count))
+  (interactive (list (prefix-numeric-value current-prefix-arg)
+                     hel-extend-selection))
+  (hel-mark-to-thing-edge 'word count :begin nil extend))
 
 ;; W
-(hel-define-command hel-forward-WORD-start (count)
+(hel-define-command hel-forward-WORD-start (count &optional extend)
   "Move to the COUNT-th next WORD start."
   :multiple-cursors t
   :merge-selections hel-extend-selection
-  (interactive "p")
-  (hel--forward-word-start 'hel-WORD count))
+  (interactive (list (prefix-numeric-value current-prefix-arg)
+                     hel-extend-selection))
+  (hel-mark-to-thing-edge 'WORD count :begin nil extend))
 
 ;; b
-(hel-define-command hel-backward-word-start (count)
+(hel-define-command hel-backward-word-start (count &optional extend)
   "Move to the COUNT-th previous word start."
   :multiple-cursors t
   :merge-selections hel-extend-selection
-  (interactive "p")
-  (hel--backward-word-start 'hel-word count))
+  (interactive (list (prefix-numeric-value current-prefix-arg)
+                     hel-extend-selection))
+  (hel-mark-to-thing-edge 'word (- count) :begin nil extend))
 
 ;; B
-(hel-define-command hel-backward-WORD-start (count)
+(hel-define-command hel-backward-WORD-start (count &optional extend)
   "Move to the COUNT-th previous WORD start."
   :multiple-cursors t
   :merge-selections hel-extend-selection
-  (interactive "p")
-  (hel--backward-word-start 'hel-WORD count))
+  (interactive (list (prefix-numeric-value current-prefix-arg)
+                     hel-extend-selection))
+  (hel-mark-to-thing-edge 'WORD (- count) :begin nil extend))
 
 ;; e
-(hel-define-command hel-forward-word-end (count)
+(hel-define-command hel-forward-word-end (count &optional extend)
   "Move to the COUNT-th next word end."
   :multiple-cursors t
   :merge-selections hel-extend-selection
-  (interactive "p")
-  (hel--forward-word-end 'hel-word count))
+  (interactive (list (prefix-numeric-value current-prefix-arg)
+                     hel-extend-selection))
+  (hel-mark-to-thing-edge 'word count :end nil extend))
 
 ;; E
-(hel-define-command hel-forward-WORD-end (count)
+(hel-define-command hel-forward-WORD-end (count &optional extend)
   "Move COUNT-th next WORD end."
   :multiple-cursors t
   :merge-selections hel-extend-selection
-  (interactive "p")
-  (hel--forward-word-end 'hel-WORD count))
+  (interactive (list (prefix-numeric-value current-prefix-arg)
+                     hel-extend-selection))
+  (hel-mark-to-thing-edge 'WORD count :end nil extend))
+
+;; no key in Helix, "ge" in Vim
+(hel-define-command hel-backward-word-end (count &optional extend)
+  "Move to the COUNT-th previous word end."
+  :multiple-cursors t
+  :merge-selections hel-extend-selection
+  (interactive (list (prefix-numeric-value current-prefix-arg)
+                     hel-extend-selection))
+  (hel-mark-to-thing-edge 'word (- count) :end nil extend))
+
+;; no key in Helix, "gE" in Vim
+(hel-define-command hel-backward-WORD-end (count &optional extend)
+  "Select from the cursor back to the end of the COUNT-th previous WORD."
+  :multiple-cursors t
+  :merge-selections hel-extend-selection
+  (interactive (list (prefix-numeric-value current-prefix-arg)
+                     hel-extend-selection))
+  (hel-mark-to-thing-edge 'WORD (- count) :end nil extend))
 
 ;; gg
 (hel-define-command hel-beginning-of-buffer (num &optional extend)
@@ -232,43 +257,57 @@ Push mark at previous position, unless extending selection."
     (hel-move-to-pos nil pos extend)))
 
 ;; gh
-(hel-define-command hel-beginning-of-line-command ()
+(hel-define-command hel-beginning-of-line-command (&optional extend)
   "Move point to beginning of current line.
 Use visual line when `visual-line-mode' is active."
   :multiple-cursors t
   :merge-selections t
   (declare (interactive-only hel-beginning-of-line-command))
-  (interactive)
-  (hel-motion-select (point) (hel-line-begin)))
+  (interactive (list hel-extend-selection))
+  (let* ((from (hel-selection-head))
+         (to (hel-line-begin from))
+         (dir (if (< from to) 1 -1))
+         (start (let ((start (hel-motion-start from dir)))
+                  (if (/= start to) start from))))
+    (hel-move-to-pos start to extend)))
 
 ;; gs
-(hel-define-command hel-first-non-blank ()
+(hel-define-command hel-first-non-blank (&optional extend)
   "Move point to beginning of current line skipping indentation.
 Use visual line when `visual-line-mode' is active."
   :multiple-cursors t
   :merge-selections t
-  (interactive)
-  (hel-motion-select (point) (progn
-                               (goto-char (hel-line-begin))
-                               (hel-skip-blanks 1)
-                               (backward-prefix-chars)
-                               (point))))
+  (interactive (list hel-extend-selection))
+  (let* ((from (hel-selection-head))
+         (to (save-excursion
+               (goto-char (hel-line-begin from))
+               (hel-skip-blanks 1)
+               (backward-prefix-chars)
+               (point)))
+         (dir (if (< from to) 1 -1))
+         (start (let ((start (hel-motion-start from dir)))
+                  (if (/= start to) start from))))
+    (hel-move-to-pos start to extend)))
 
 ;; gl
-(hel-define-command hel-end-of-line-command ()
+(hel-define-command hel-end-of-line-command (&optional extend)
   "Move point to end of current line.
 Use visual line when `visual-line-mode' is active."
   :multiple-cursors t
   :merge-selections t
   (declare (interactive-only hel-end-of-line-command))
-  (interactive)
-  (hel-motion-select (point) (hel-line-end))
-  ;; "Stick" cursor to the end of line after moving to it. Vertical
-  ;; motions right after "gl" will place point at the end of each line.
-  (when (and (not visual-line-mode)
-             (eolp))
-    (setq temporary-goal-column most-positive-fixnum
-          this-command 'next-line)))
+  (interactive (list hel-extend-selection))
+  (let* ((from (hel-selection-head (hel-selection)))
+         (to (hel-line-end from))
+         (dir (if (< from to) 1 -1))
+         (start (let ((start (hel-motion-start from dir)))
+                  (if (/= start to) start from))))
+    (hel-move-to-pos start to extend)
+    ;; "Stick" cursor to the end of line after moving to it.
+    (when (and (not visual-line-mode)
+               (save-excursion (goto-char to) (eolp)))
+      (setq temporary-goal-column most-positive-fixnum
+            this-command 'next-line))))
 
 ;; mm
 (hel-define-command hel-jump-to-match-item (&optional extend)
@@ -352,10 +391,10 @@ backward and jump to new top location."
 ;;; Avy (Easymotion)
 
 ;; gw
-(hel-define-command hel-avy-word-forward ()
+(hel-define-command hel-avy-word-forward (&optional extend)
   "Move to a word start after the point, choosing it with Avy."
   :multiple-cursors nil
-  (interactive)
+  (interactive (list hel-extend-selection))
   (let ((orig-point (point)))
     (when (let ((avy-all-windows nil))
             (-> (avy--regex-candidates avy-goto-word-0-regexp
@@ -363,15 +402,16 @@ backward and jump to new top location."
                 (avy-process)))
       (hel-disable-multiple-cursors-mode)
       (hel-push-point orig-point)
-      (hel-motion-select (point) (progn
-                                   (forward-thing 'hel-word)
-                                   (point))))))
+      (hel-move-to-pos (point) (progn
+                                 (hel-word-motion 1)
+                                 (point))
+                       extend))))
 
 ;; gb
-(hel-define-command hel-avy-word-backward ()
+(hel-define-command hel-avy-word-backward (&optional extend)
   "Move to a word start before the point, choosing it with Avy."
   :multiple-cursors nil
-  (interactive)
+  (interactive (list hel-extend-selection))
   (let ((orig-point (point)))
     (when (let ((avy-all-windows nil))
             (-> (avy--regex-candidates avy-goto-word-0-regexp
@@ -380,32 +420,33 @@ backward and jump to new top location."
                 (avy-process)))
       (hel-disable-multiple-cursors-mode)
       (hel-push-point orig-point)
-      (if hel-extend-selection
-          (hel-motion-select (mark) (point))
+      (if extend
+          (hel-move-to-pos nil (point) t)
         (hel-select (cons (point) (progn
-                                    (forward-thing 'hel-word)
+                                    (hel-word-motion 1)
                                     (point))))))))
 
 ;; gW
-(hel-define-command hel-avy-WORD-forward ()
+(hel-define-command hel-avy-WORD-forward (&optional extend)
   "Move to a WORD start after the point, choosing it with Avy."
   :multiple-cursors nil
-  (interactive)
+  (interactive (list hel-extend-selection))
   (let ((orig-point (point)))
     (when (let ((avy-all-windows nil))
             (-> (avy--regex-candidates "[^ \r\n\t]+" (point) (window-end nil t))
                 (avy-process)))
       (hel-disable-multiple-cursors-mode)
       (hel-push-point orig-point)
-      (hel-motion-select (point) (progn
-                                   (forward-thing 'hel-WORD)
-                                   (point))))))
+      (hel-move-to-pos (point) (progn
+                                 (hel-WORD-motion 1)
+                                 (point))
+                       extend))))
 
 ;; gB
-(hel-define-command hel-avy-WORD-backward ()
+(hel-define-command hel-avy-WORD-backward (&optional extend)
   "Move to a WORD start before the point, choosing it with Avy."
   :multiple-cursors nil
-  (interactive)
+  (interactive (list hel-extend-selection))
   (let ((orig-point (point)))
     (when (let ((avy-all-windows nil))
             (-> (avy--regex-candidates "[^ \r\n\t]+" (window-start) (point))
@@ -413,10 +454,10 @@ backward and jump to new top location."
                 (avy-process)))
       (hel-disable-multiple-cursors-mode)
       (hel-push-point orig-point)
-      (if hel-extend-selection
-          (hel-motion-select (mark) (point))
+      (if extend
+          (hel-move-to-pos nil (point) t)
         (hel-select (cons (point) (progn
-                                    (forward-thing 'hel-WORD)
+                                    (hel-WORD-motion 1)
                                     (point))))))))
 
 ;; gj
@@ -847,7 +888,7 @@ is."
         ;; All these `let' bindings moves point.
         (let ((in-comment? (progn (move-beginning-of-line nil)
                                   (skip-chars-forward " \t")
-                                  (bounds-of-thing-at-point 'hel-comment)))
+                                  (hel-bounds-of-thing-at 'comment (point))))
               (ubeg (progn (forward-line 1)
                            (line-beginning-position)))
               (uend (progn (forward-line (1- count))
@@ -1331,258 +1372,344 @@ Return the text that was there."
           (hel-delete-secondary-cursor cursor)
         (hel-create-secondary-selection (hel-char-range pos))))))
 
-;; ]s
-(hel-define-command hel-mark-sentence-forward (count)
-  "Select from point to the end of the sentence (or COUNT-th next sentences).
-If no sentence at point select COUNT next sentences."
+;;;; Text objects
+;;
+;; Each text object has four commands. `mi' selects COUNT things at the
+;; selection, and `ma' adds the header comment and the gap. `]' selects
+;; from the cursor to the end of the thing under it, or the whole next
+;; thing when the cursor is already there, and `[' does the same backward.
+
+;; miw
+(hel-define-command hel-mark-word (count)
+  "Select the word at the cursor, or COUNT words.
+A repeated call adds COUNT more words."
   :multiple-cursors t
   :merge-selections t
   (interactive "p")
-  (hel-mark-thing-forward 'hel-sentence count))
+  (hel-mark-text-object 'word :inner count))
+
+;; maw
+(hel-define-command hel-mark-around-word (count)
+  "Select the word at the cursor with the blanks after it.
+On the last word of a line, take the blanks before it. With COUNT,
+select COUNT words."
+  :multiple-cursors t
+  :merge-selections t
+  (interactive "p")
+  (hel-mark-text-object 'word :around count))
+
+;; miW
+(hel-define-command hel-mark-WORD (count)
+  "Select the WORD at the cursor, or COUNT WORDs.
+A repeated call adds COUNT more WORDs."
+  :multiple-cursors t
+  :merge-selections t
+  (interactive "p")
+  (hel-mark-text-object 'WORD :inner count))
+
+;; maW
+(hel-define-command hel-mark-around-WORD (count)
+  "Select the WORD at the cursor with the blanks after it.
+With COUNT, select COUNT WORDs."
+  :multiple-cursors t
+  :merge-selections t
+  (interactive "p")
+  (hel-mark-text-object 'WORD :around count))
+
+;; mis
+(hel-define-command hel-mark-sentence (count)
+  "Select the sentence at the cursor, or COUNT sentences.
+The sentences stay inside the paragraph of the first one."
+  :multiple-cursors t
+  :merge-selections t
+  (interactive "p")
+  (hel-mark-text-object 'sentence :inner count))
+
+;; mas
+(hel-define-command hel-mark-around-sentence (count)
+  "Select the sentence at the cursor with the whitespace after it.
+On the last sentence of a paragraph, take the whitespace before it. With
+COUNT, select COUNT sentences."
+  :multiple-cursors t
+  :merge-selections t
+  (interactive "p")
+  (hel-mark-text-object 'sentence :around count))
+
+;; ]s
+(hel-define-command hel-mark-sentence-forward (count &optional extend)
+  "Select from the cursor to the end of the sentence under the cursor.
+When point is already there, select the whole next sentence. With COUNT,
+go on to the end of the COUNT-th sentence."
+  :multiple-cursors t
+  :merge-selections t
+  (interactive (list (prefix-numeric-value current-prefix-arg)
+                     hel-extend-selection))
+  (hel-mark-to-thing-edge 'sentence count :end t extend))
 
 ;; [s
-(hel-define-command hel-mark-sentence-backward (count)
-  "Select from point to the start of the sentence (or COUNT-th next sentences).
-If no sentence at point select COUNT previous sentences."
+(hel-define-command hel-mark-sentence-backward (count &optional extend)
+  "Select from the cursor to the start of the sentence under the cursor.
+When point is already there, select the whole previous sentence. With
+COUNT, go on to the start of the COUNT-th sentence."
+  :multiple-cursors t
+  :merge-selections t
+  (interactive (list (prefix-numeric-value current-prefix-arg)
+                     hel-extend-selection))
+  (hel-mark-to-thing-edge 'sentence (- count) :begin t extend))
+
+;; mip
+(hel-define-command hel-mark-paragraph (count)
+  "Select the paragraph at the cursor, or COUNT paragraphs.
+A paragraph covers whole lines."
   :multiple-cursors t
   :merge-selections t
   (interactive "p")
-  (hel-mark-thing-forward 'hel-sentence (- count)))
+  (hel-mark-text-object 'paragraph :inner count))
+
+;; map
+(hel-define-command hel-mark-around-paragraph (count)
+  "Select the paragraph at the cursor with the blank lines after it.
+On the last paragraph, take the blank lines before it. With COUNT,
+select COUNT paragraphs."
+  :multiple-cursors t
+  :merge-selections t
+  (interactive "p")
+  (hel-mark-text-object 'paragraph :around count))
 
 ;; }
-(hel-define-command hel-forward-paragraph (count &optional move-to-bound?)
-  "Select to the beginning of the COUNT-th next paragraph."
+(hel-define-command hel-forward-paragraph (count &optional extend)
+  "Select from the cursor to the beginning of the COUNT-th next paragraph.
+Without a next paragraph, select to the end of the buffer."
   :multiple-cursors t
   :merge-selections t
-  (interactive "p")
-  (let ((thing 'hel-paragraph)
-        (dir (hel-sign count)))
-    (hel-restore-selection-on-error
-      (if (< dir 0)
-          (when (bobp) (user-error "Beginning of buffer"))
-        (when (eobp) (user-error "End of buffer")))
-      (hel-push-point)
-      (hel-motion-select (point)
-                      (progn
-                        (cond ((and (< dir 0) move-to-bound?)
-                               (hel-forward-end-of-thing thing count))
-                              ((and (< 0 dir) (not move-to-bound?))
-                               (hel-forward-beginning-of-thing thing count))
-                              (t
-                               (forward-thing thing count)))
-                           (point)))
-      (hel-reveal-point-when-on-top))))
+  (interactive (list (prefix-numeric-value current-prefix-arg)
+                     hel-extend-selection))
+  (unless (hel--report-buffer-edge count)
+    (hel-mark-to-thing-edge 'paragraph count :begin nil extend)))
 
 ;; {
-(hel-define-command hel-backward-paragraph (count)
-  "Select to the beginning of the COUNT-th previous paragraph."
+(hel-define-command hel-backward-paragraph (count &optional extend)
+  "Select to the beginning of the COUNT-th previous paragraph.
+Without a previous paragraph, select to the start of the buffer."
+  :multiple-cursors t
+  :merge-selections t
+  (interactive (list (prefix-numeric-value current-prefix-arg)
+                     hel-extend-selection))
+  (unless (hel--report-buffer-edge (- count))
+    (hel-mark-to-thing-edge 'paragraph (- count) :begin nil extend)))
+
+(defun hel--report-buffer-edge (dir)
+  "Return non-nil if point is at the buffer edge in DIR, and say so.
+The message goes to the echo area and stays out of the *Messages* buffer."
+  (when (if (< 0 dir) (eobp) (bobp))
+    (let ((message-log-max nil))
+      (message (if (< 0 dir) "End of buffer" "Beginning of buffer")))
+    t))
+
+;; mif
+(hel-define-command hel-mark-function (count)
+  "Select the function at the cursor, or COUNT functions.
+The functions stay inside the parent of the first one. A repeated call
+adds COUNT more functions."
   :multiple-cursors t
   :merge-selections t
   (interactive "p")
-  (hel-forward-paragraph (- count)))
+  (hel-mark-text-object 'function :inner count))
 
-(hel-define-command hel-forward-paragraph-end (count)
-  "Select to the end of the COUNT-th next paragraph."
+;; maf
+(hel-define-command hel-mark-around-function (count)
+  "Select the function at the cursor with its header comment and gap.
+The gap is the text up to the next function, or from the previous one
+when no function follows. With COUNT, select COUNT functions."
   :multiple-cursors t
   :merge-selections t
   (interactive "p")
-  (hel-forward-paragraph count t))
-
-
-(hel-define-command hel-backward-paragraph-end (count)
-  "Select to the end of the COUNT-th previous paragraph."
-  :multiple-cursors t
-  :merge-selections t
-  (interactive "p")
-  (hel-forward-paragraph (- count) t))
-
+  (hel-mark-text-object 'function :around count))
 
 ;; ]f
-(hel-define-command hel-mark-function-forward (count)
-  "Select from point to the end of the function (or COUNT-th next functions).
-If no function at point select COUNT next functions."
+(hel-define-command hel-mark-function-forward (count &optional extend)
+  "Select from the cursor to the end of the function under the cursor.
+When point is already there, select the whole next function. With COUNT,
+go on to the end of the COUNT-th function."
   :multiple-cursors t
   :merge-selections t
-  (interactive "p")
-  (hel-mark-thing-forward 'hel-function count))
+  (interactive (list (prefix-numeric-value current-prefix-arg)
+                     hel-extend-selection))
+  (hel-mark-to-thing-edge 'function count :end t extend))
 
 ;; [f
-(hel-define-command hel-mark-function-backward (count)
-  "Select from point to the end of the function (or COUNT-th next functions).
-If no function at point select COUNT previous functions."
+(hel-define-command hel-mark-function-backward (count &optional extend)
+  "Select from the cursor to the start of the function under the cursor.
+When point is already there, select the whole previous function. With
+COUNT, go on to the start of the COUNT-th function."
+  :multiple-cursors t
+  :merge-selections t
+  (interactive (list (prefix-numeric-value current-prefix-arg)
+                     hel-extend-selection))
+  (hel-mark-to-thing-edge 'function (- count) :begin t extend))
+
+;; mit
+(hel-define-command hel-mark-class (count)
+  "Select the class or type at the cursor, or COUNT of them."
   :multiple-cursors t
   :merge-selections t
   (interactive "p")
-  (hel-mark-thing-forward 'hel-function (- count)))
+  (hel-mark-text-object 'class :inner count))
 
-(hel-define-command hel-m-digit-argument (arg)
-  "Like `digit-argument' but keep `m' prefix key active."
-  :multiple-cursors nil
-  (interactive "P")
-  (digit-argument arg)
-  (set-transient-map (keymap-lookup nil "m")))
-
-
-(hel-define-command hel-m-negative-argument (arg)
-  "Like `negative-argument' but keep `m' prefix key active."
-  :multiple-cursors nil
-  (interactive "P")
-  (negative-argument arg)
-  (set-transient-map (keymap-lookup nil "m")))
-
-
-(hel-define-command hel-mi-digit-argument (arg)
-  "Like `digit-argument' but keep `mi' prefix key active."
-  :multiple-cursors nil
-  (interactive "P")
-  (digit-argument arg)
-  (set-transient-map (keymap-lookup nil "m i")))
-
-
-(hel-define-command hel-mi-negative-argument (arg)
-  "Like `negative-argument' but keep `mi' prefix key active."
-  :multiple-cursors nil
-  (interactive "P")
-  (negative-argument arg)
-  (set-transient-map (keymap-lookup nil "m i")))
-
-
-(hel-define-command hel-ma-digit-argument (arg)
-  "Like `digit-argument' but keep `ma' prefix key active."
-  :multiple-cursors nil
-  (interactive "P")
-  (digit-argument arg)
-  (set-transient-map (keymap-lookup nil "m a")))
-
-
-(hel-define-command hel-ma-negative-argument (arg)
-  "Like `negative-argument' but keep `ma' prefix key active."
-  :multiple-cursors nil
-  (interactive "P")
-  (negative-argument arg)
-  (set-transient-map (keymap-lookup nil "m a")))
-
-
-(hel-define-command hel-mark-inner-word (count)
+;; mat
+(hel-define-command hel-mark-around-class (count)
+  "Select the class at the cursor with its header comment and gap.
+With COUNT, select COUNT classes."
   :multiple-cursors t
   :merge-selections t
   (interactive "p")
-  (hel-mark-inner-thing 'hel-word count))
+  (hel-mark-text-object 'class :around count))
 
+;; ]t
+(hel-define-command hel-mark-class-forward (count &optional extend)
+  "Select from the cursor to the end of the class under the cursor.
+When point is already there, select the whole next class. With COUNT,
+go on to the end of the COUNT-th class."
+  :multiple-cursors t
+  :merge-selections t
+  (interactive (list (prefix-numeric-value current-prefix-arg)
+                     hel-extend-selection))
+  (hel-mark-to-thing-edge 'class count :end t extend))
 
-(hel-define-command hel-mark-inner-WORD (count)
+;; [t
+(hel-define-command hel-mark-class-backward (count &optional extend)
+  "Select from the cursor to the start of the class under the cursor.
+When point is already there, select the whole previous class. With
+COUNT, go on to the start of the COUNT-th class."
+  :multiple-cursors t
+  :merge-selections t
+  (interactive (list (prefix-numeric-value current-prefix-arg)
+                     hel-extend-selection))
+  (hel-mark-to-thing-edge 'class (- count) :begin t extend))
+
+;; mia
+(hel-define-command hel-mark-argument (count)
+  "Select the argument or parameter at the cursor, or COUNT of them."
   :multiple-cursors t
   :merge-selections t
   (interactive "p")
-  (hel-mark-inner-thing 'hel-WORD count))
+  (hel-mark-text-object 'argument :inner count))
 
-
-(hel-define-command hel-mark-a-word ()
-  :multiple-cursors t
-  :merge-selections t
-  (interactive)
-  (hel--mark-a-word 'hel-word))
-
-
-(hel-define-command hel-mark-a-WORD ()
-  :multiple-cursors t
-  :merge-selections t
-  (interactive)
-  (hel--mark-a-word 'hel-WORD))
-
-
-(hel-define-command hel-mark-inner-sentence (count)
+;; maa
+(hel-define-command hel-mark-around-argument (count)
+  "Select the argument at the cursor with the separator after it.
+On the last argument, take the separator before it. With COUNT, select
+COUNT arguments."
   :multiple-cursors t
   :merge-selections t
   (interactive "p")
-  (hel-mark-inner-thing 'hel-sentence count))
+  (hel-mark-text-object 'argument :around count))
 
-
-(hel-define-command hel-mark-a-sentence (&optional thing)
+;; ]a
+(hel-define-command hel-mark-argument-forward (count &optional extend)
+  "Select from the cursor to the end of the argument under the cursor.
+When point is already there, select the whole next argument. With COUNT,
+go on to the end of the COUNT-th argument."
   :multiple-cursors t
   :merge-selections t
-  (interactive)
-  (or thing (setq thing 'hel-sentence))
-  (-when-let ((thing-beg . thing-end) (bounds-of-thing-at-point thing))
-    (-let [(beg . end)
-           (or (progn
-                 (goto-char thing-end)
-                 (with-restriction (line-beginning-position) (line-end-position)
-                   (-if-let ((_ . space-end)
-                             (hel-bounds-of-complement-of-thing-at-point thing))
-                       (cons thing-beg space-end))))
-               (progn
-                 (goto-char thing-beg)
-                 (with-restriction (line-beginning-position) (line-end-position)
-                   (if-let* ((space-beg
-                              (car (hel-bounds-of-complement-of-thing-at-point thing))))
-                       (cons space-beg thing-end))))
-               (cons thing-beg thing-end))]
-      (hel-select (cons beg end)))))
+  (interactive (list (prefix-numeric-value current-prefix-arg)
+                     hel-extend-selection))
+  (hel-mark-to-thing-edge 'argument count :end t extend))
 
-
-(hel-define-command hel-mark-inner-paragraph (count)
+;; [a
+(hel-define-command hel-mark-argument-backward (count &optional extend)
+  "Select from the cursor to the start of the argument under the cursor.
+When point is already there, select the whole previous argument. With
+COUNT, go on to the start of the COUNT-th argument."
   :multiple-cursors t
   :merge-selections t
-  (interactive "p")
-  (hel-push-point)
-  (hel-mark-inner-thing 'hel-paragraph count)
-  (hel-reveal-point-when-on-top))
+  (interactive (list (prefix-numeric-value current-prefix-arg)
+                     hel-extend-selection))
+  (hel-mark-to-thing-edge 'argument (- count) :begin t extend))
 
-
-(hel-define-command hel-mark-a-paragraph (count)
+;; mie
+(hel-define-command hel-mark-entry (count)
+  "Select the entry at the cursor, or COUNT of them.
+An entry is one element of a data structure: an element of a list, a key
+with its value in a dictionary, or a field of a struct."
   :multiple-cursors t
   :merge-selections t
   (interactive "p")
-  (hel-push-point)
-  (hel-mark-a-thing 'hel-paragraph count)
-  (hel-reveal-point-when-on-top))
+  (hel-mark-text-object 'entry :inner count))
 
-
-(hel-define-command hel-mark-inner-function (count)
+;; mae
+(hel-define-command hel-mark-around-entry (count)
+  "Select the entry at the cursor with the separator after it.
+On the last entry, take the separator before it. With COUNT, select COUNT
+entries."
   :multiple-cursors t
   :merge-selections t
   (interactive "p")
-  (hel-push-point)
-  (hel-mark-inner-thing 'hel-function count)
-  (hel-ensure-region-direction -1)
-  (hel-reveal-point-when-on-top))
+  (hel-mark-text-object 'entry :around count))
 
+;; ]e
+(hel-define-command hel-mark-entry-forward (count &optional extend)
+  "Select from the cursor to the end of the entry under the cursor.
+When point is already there, select the whole next entry. With COUNT, go
+on to the end of the COUNT-th entry."
+  :multiple-cursors t
+  :merge-selections t
+  (interactive (list (prefix-numeric-value current-prefix-arg)
+                     hel-extend-selection))
+  (hel-mark-to-thing-edge 'entry count :end t extend))
 
-(hel-define-command hel-mark-a-function (count)
+;; [e
+(hel-define-command hel-mark-entry-backward (count &optional extend)
+  "Select from the cursor to the start of the entry under the cursor.
+When point is already there, select the whole previous entry. With COUNT,
+go on to the start of the COUNT-th entry."
+  :multiple-cursors t
+  :merge-selections t
+  (interactive (list (prefix-numeric-value current-prefix-arg)
+                     hel-extend-selection))
+  (hel-mark-to-thing-edge 'entry (- count) :begin t extend))
+
+;; mic
+(hel-define-command hel-mark-comment (count)
+  "Select the comment at the cursor, or COUNT comments.
+A comment holds all the comment lines that have no blank line between
+them."
   :multiple-cursors t
   :merge-selections t
   (interactive "p")
-  (hel-push-point)
-  (-let* ((thing 'hel-function)
-          ((thing-beg . thing-end) (hel-bounds-of-count-things-at-point thing count))
-          beg end)
-    (or (-if-let ((_ . space-end)
-                  (progn
-                    (goto-char thing-end)
-                    (hel-bounds-of-complement-of-thing-at-point thing)))
-            (setq beg (progn
-                        ;; Take comments that belongs to the current function.
-                        (goto-char thing-beg)
-                        (car (bounds-of-thing-at-point 'hel-paragraph)))
-                  end (progn
-                        ;; Exclude comments that belongs to the next function.
-                        (goto-char space-end)
-                        (car (bounds-of-thing-at-point 'hel-paragraph)))))
-        (if-let* ((space-beg
-                   (progn
-                     (goto-char thing-beg)
-                     (car (hel-bounds-of-complement-of-thing-at-point thing)))))
-            (setq beg space-beg
-                  end thing-end))
-        (setq beg (progn
-                    ;; Take comments that belongs to the current function.
-                    (goto-char thing-beg)
-                    (car (bounds-of-thing-at-point 'hel-paragraph)))
-              end thing-end))
-    (hel-select (cons beg end) (hel-sign count)))
-  (hel-reveal-point-when-on-top))
+  (hel-mark-text-object 'comment :inner count))
 
+;; mac
+(hel-define-command hel-mark-around-comment (count)
+  "Select the comment at the cursor with the blank lines after it.
+After code, the gap is the blanks on the line. With COUNT, select COUNT
+comments."
+  :multiple-cursors t
+  :merge-selections t
+  (interactive "p")
+  (hel-mark-text-object 'comment :around count))
+
+;; ]c
+(hel-define-command hel-mark-comment-forward (count &optional extend)
+  "Select from the cursor to the end of the comment under the cursor.
+When point is already there, select the whole next comment. With COUNT,
+go on to the end of the COUNT-th comment."
+  :multiple-cursors t
+  :merge-selections t
+  (interactive (list (prefix-numeric-value current-prefix-arg)
+                     hel-extend-selection))
+  (hel-mark-to-thing-edge 'comment count :end t extend))
+
+;; [c
+(hel-define-command hel-mark-comment-backward (count &optional extend)
+  "Select from the cursor to the start of the comment under the cursor.
+When point is already there, select the whole previous comment. With
+COUNT, go on to the start of the COUNT-th comment."
+  :multiple-cursors t
+  :merge-selections t
+  (interactive (list (prefix-numeric-value current-prefix-arg)
+                     hel-extend-selection))
+  (hel-mark-to-thing-edge 'comment (- count) :begin t extend))
 
 (hel-define-command hel-mark-inner-double-quoted ()
   :multiple-cursors t
