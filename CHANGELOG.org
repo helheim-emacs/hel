@@ -1,8 +1,6 @@
 * [Unreleased]
 ** Added
 
-- =mst=, =mdt=, =mrt= — surround functionality for XML/HTML tags.
-
 - ~hel-char-range~ returns the range of the character at a position: one
   character long, and empty at the end of the buffer.
 
@@ -19,6 +17,24 @@
   and return the part of COUNT that is left, as ~hel-motion-source~
   expects. ~hel-treesit-nodes-hull~ returns the smallest range that holds
   a list of tree-sitter nodes.
+
+- =msx=, =mdx=, =mrx= — surround functionality for XML/HTML tags.
+
+- Structural selection in every buffer, with the keys of ~hel-paredit~ and
+  Helix. In tree-sitter modes the commands walk the syntax tree. In other
+  buffers they use the syntax table: words, strings, comments, brackets,
+  sexps and paragraphs.
+  - =M-o= / =M-i= (=C-k= / =C-j=) — expand the selection to the enclosing node
+    and shrink it back along the same path. Each cursor has its own history.
+  - =M-n= / =M-p= (=C-l= / =C-h=) — select the next / previous sibling. They
+    keep the direction of the selection.
+  - =M-b= / =M-e= — expand the selection with point at its start / end. =M-o=
+    runs the same command as =M-b=. Bind =M-o= to
+    ~hel-expand-selection-forward~ to get a forward expand.
+  - In a Lisp mode the nodes are sexps. Add ~hel-use-lisp-nodes~ to the hook of
+    a major mode to treat it as Lisp.
+  - =M-a= — select all siblings, a cursor on each.
+  - =M-I= (=M-j=) — select all children, a cursor on each.
 
   The =C-hjkl= keys are bound only when ~hel-want-C-hjkl-keys~ is non-nil.
 
@@ -47,7 +63,28 @@
   commas in parentheses. So they work on Emacs 29 and 30 and in modes
   without a parser. Lisp modes have no such arguments.
 
+- =mb= / =mib= and =mab= select inside and around the innermost brackets
+  recognized by the buffer's syntax. =mdb= and =mrb= delete and replace them.
+  =msb= wraps with parentheses.
+
+- =mq= / =miq= and =maq= select inside and around the innermost quote,
+  including the mode's native strings. =mdq= and =mrq= delete and replace
+  it. =msq= wraps with double quotes.
+
+- A repeated =mi(=, =ma(= and the other bracket keys select the next brackets
+  outward, and a count goes that many brackets outward. =M-i= returns to the
+  selection before.
+
+- Pairs of delimiters have an API. ~hel-function-pair-source~ makes a
+  source from a function that returns four positions, and
+  ~hel-delimiter-pair-source~ from two strings. ~hel-pair-at~ and
+  ~hel-pair-parent~ find a ~hel-pair~, and ~hel-mark-pair~ selects one.
+
 ** Changed
+- Pairs with distinguishable delimiters contain the cursor character,
+  including the delimiters. A space between sibling pairs selects the
+  enclosing pair, if any, rather than the one before it.
+
 - Two-string pair searches default to the enclosing defun or paragraph.
   A producer can still set its own limits or search the whole buffer.
 
@@ -68,6 +105,15 @@
   before it stays.
 
 - ~hel-paste~ calls its second argument SIDE.
+
+- The line selection of an empty line, which =x= makes, has the face of
+  the region to the edge of the window, so it looks different from a bare
+  cursor on the same line. It is a part of the selection value:
+  ~hel-selection~ returns ~(RANGE nil t)~ for it, and ~hel-select~ takes
+  that third element, LINE?. So undo, =g v=, =M-i= and the commands that
+  keep the selection, such as =J=, =] SPC= and =ms=, keep the line
+  selection. ~hel-select~ makes a range of one character a bare cursor
+  unless LINE? is given.
 
 - The line selection of an empty line acts as the line that it shows, not
   as a bare cursor: =d= and =c= put its newline in the kill ring, =D=
@@ -155,6 +201,35 @@
   differs: there the text typed after =i= lands before the selection.
   ~hel-reactivate-selection-after-insert-state~ is removed.
 
+- A bare cursor is a selection of one character, and every command treats
+  it the same as an active region over that character.
+  - =d= and =D= on one character do not put it in the kill ring. =d= works
+    like Delete there, and =D= like Backspace: the cursor goes onto the
+    character before. =c= on one character also keeps it out of the kill
+    ring. =y= copies one character too.
+  - =*= and =M-*= take no pattern from one character.
+  - =f=, =t=, =F= and =T= start from the head character of any selection
+    and never stop on it.
+  - On one character =;= stops the search, so the first =<Esc>= on a search
+    match of one character stops the search. =M-;=, =_= and =zn= do
+    nothing on one character, and =ms= wraps it.
+  - =mi(= on =(= takes the pair that this =(= opens.
+  - =s= skips bare cursors. =M-)= and =M-(= rotate the cursor characters
+    of bare cursors. =M--= merges the selections of all cursors, bare ones
+    included, and ignores the mark that a bare cursor kept from an old
+    region. =&= aligns the cursor characters.
+  - The lines of a selection end at the line of its last character, so =x=,
+    =>=, =<= and =J= on a selection that ends with a newline, or on a bare
+    cursor on a newline, no longer take the next line in.
+  - =J=, =>=, =<=, =ms= and =mr= keep the selection on its text: =J= on
+    a newline leaves the cursor on the space that replaces it, and =mr= on
+    a delimiter leaves the cursor on the new delimiter.
+
+- =mm= starts from the character under the cursor and moves the cursor onto
+  the matching bracket, as in Helix. Inside a pair it goes to the closing
+  bracket, and when extending the selection it extends the selection to the
+  bracket.
+
 - =a= keeps the typing on the line where the selection ends: when the
   selection ends with a newline, for example the cursor on a newline, typing
   starts before that newline. Helix goes to the next line here; use =o= for
@@ -179,6 +254,12 @@
 
 - A newline under the cursor, and the end of the buffer, show as a cell
   after the last character of the line.
+
+- In Normal state, commands that read the text before point, such as
+  =eval-last-sexp=, =eval-print-last-sexp=, =pp-eval-last-sexp= and
+  =pp-macroexpand-last-sexp=, read up to the end of the selection, so on
+  a closing bracket they read the whole list. =show-paren-mode= shows the
+  pair of the bracket under the cursor.
 
 - =v= selects the character under the cursor at once. After =v=, =h= and =l=
   move the end of the selection by one character and keep the character
@@ -212,8 +293,42 @@
   ~hel-selections~ and ~hel-set-selections~, which read and
   write every cursor as a value (ID . SELECTION).
 
+- =mr= replaces only the delimiters and keeps the layout of the pair:
+  =mr([= turns =(foo)= into =[foo]=, and brackets on lines of their own stay
+  there.
+
+- =md= deletes a delimiter that stands alone on its line with its line, for
+  every key, and leaves no blanks at the end of a line.
+
+- Only a programming mode indents the text after a linewise =ms= or after
+  =md=. Other modes, such as Markdown, keep the indentation of the text,
+  and a linewise =ms= puts the delimiter lines at the least indentation of
+  the text.
+
+- *Breaking:* ~hel-surround-alist~ takes =:delimiters=, =:padding= and
+  =:source= (one source or a list tried in order). It replaces both
+  ~hel-pair-sources~ and ~hel-surround-delimiters~. Migrate =:insert= to
+  =:delimiters=, and =:remove= to =:source= through ~hel-delimiter-pair-source~ or
+  ~hel-function-pair-source~. Use =:padding linewise= rather than embedding
+  newlines to put delimiters on their own lines. Lookup and insertion
+  each fall back to the literal key independently.
+
+- ~hel-surround-4-bounds-at-point~, ~hel-bounds-of-brackets-at-point~,
+  ~hel-4-bounds-of-brackets-at-point~, ~hel-bounds-of-quoted-at-point~,
+  ~hel-surround-4-bounds-of-html-tag-at-point~ and
+  ~hel-surround-search-outward~ are removed. Use ~hel-pair-at~ with the
+  producer of a key, ~(hel-pair-producer CHAR)~.
+
 - ~hel-mark-inner-legacy-quoted~ and ~hel-mark-a-legacy-quoted~ are removed.
   In Emacs Lisp, =mi`= and =mi'= select the text between =`= and ='=.
+
+- =mi"= and =ma"= find the string with the cursor on its opening quote or
+  right after its closing quote, also where the quote mark is not a string
+  quote of the mode, as in ~text-mode~.
+
+- In tree-sitter modes, =mi"=, =mi'= and =mi`= find the strings through the
+  query of the language, so a Python ="""docstring"""= is one string with
+  three quotes on each side, and =ma"= takes the prefix of =f"text"=.
 
 - =]d= and =[d= go to the next and the previous error or diagnostic
   (~next-error~, ~previous-error~). =]e= and =[e= select entries.
@@ -255,6 +370,14 @@
 - The Hel API says "selection" for a selection as a value. ~hel-region~ and
   ~hel-save-region~ are renamed to ~hel-selection~ and ~hel-save-selection~.
 
+- The text object commands for things lose the ~inner-~ part of their name,
+  and the ~a-~ part becomes ~around-~: ~hel-mark-inner-function~ is
+  ~hel-mark-function~, and ~hel-mark-a-function~ is
+  ~hel-mark-around-function~. This holds for words, WORDs, sentences,
+  paragraphs, functions, classes, arguments, entries and comments. The
+  commands for the text between delimiters, such as
+  ~hel-mark-inner-paren~, keep their names.
+
 - Word motions, =_= and the text objects take every character with whitespace
   syntax as a blank, such as a page break, a no-break space and an ideographic
   space. =W= stops at them, and it no longer treats =foo　bar= as one WORD.
@@ -283,6 +406,41 @@
 - =mif= selects the whole function with its signature, as before, also in
   tree-sitter modes. Helix's =mif= selects only the body.
 
+- The word, WORD, sentence and paragraph objects (=miw= / =maw=, =miW= / =maW=, =mis=
+  / =mas=, =mip= / =map=) use the same rules as the function object. A count works
+  for all of them, and a repeated key adds the next object. =maw= takes the
+  spaces after the word, or before it when the word ends at punctuation or
+  at the end of the line. =mas= takes the blanks after the sentence, or before
+  it when the sentence ends at the end of the line, and a count stops at the
+  end of the paragraph. An around object takes the gap before it when the
+  gap after it is empty or ends at a closing bracket or at the end of the
+  buffer, so =d= leaves no blank line or separator in front of them.
+
+- =miW= and =maW= leave out the punctuation around a WORD, so =miW= on
+  =~foo~.= selects =~foo~=. A separator such as =,= =.= or =:= goes only
+  from the end, so =:begin= keeps its colon, and =¿= and =¡= go only from
+  the start. A separator at the end stays when the WORD starts with it, as
+  in =:PROPERTIES:=. A bracket or a quote, =«»=, =„“= and =`'= included,
+  stays when its pair is in the WORD, as in =foo(bar)=, =(blue)= and
+  ="\r\n"=, and an apostrophe without a pair stays, as in ='foo=.
+
+- =w=, =b=, =e=, =W=, =B= and =E= step over the brackets at the edges of
+  a run of non-blank characters and never select them, so in
+  =(defun f (n 1))= =W= selects =defun=, =f=, =n= and =1=, and not =(defun=
+  or =1))=. A bracket whose pair is in the run stays, as in =foo(bar)= and
+  =(n)=. =miw= and =miW= on such a bracket select the word or the WORD
+  behind it.
+
+- In Org, Markdown and TeX, the markers of code and emphasis and the =$=
+  of inline math work as brackets for words and WORDs, so =miW= on
+  =~foo~= selects it whole and in =~foo bar~= =W= selects =foo= and =bar=.
+  The value ~hel-word-rules~ holds these pairs for a major mode. In Org and
+  Markdown, ~markdown-ts-mode~ included, =|= separates the words: =w= goes
+  from cell to cell of a table and never selects it.
+
+- In Lisp, a quote or a backquote in front of an opening bracket belongs to
+  the bracket, so =W= on ='(a b)= selects =a=.
+
 - ~hel-mark-around-sentence~ takes a count instead of a thing. The functions
   ~hel-mark-inner-thing~, ~hel-mark-a-thing~, ~hel-bounds-of-count-things-at-point~
   and ~hel-bounds-of-complement-of-thing-at-point~ are removed. A package defines
@@ -299,12 +457,23 @@
   ~hel-thing-instance-bounds~ returns its range, and
   ~hel-thing-instance-edge~ returns its ~:begin~ or ~:end~ edge.
 
+- On a gap, the text objects select the object after the gap. =miw= on the
+  blanks between two words selects the word after them, =mif= on the blank
+  lines between two functions selects the function below, and =mia= on the
+  comma in =f(a, b)= selects =b=. The last object before a closing bracket
+  or the end of the buffer keeps the gap after it, so =miw= after the last
+  word of a line still selects that word. On an empty line =miW= selects
+  nothing, as =miw= does.
+
 - ~hel-thing-owning~ is renamed to ~hel-thing-nearest~. ~hel-thing-at~
   returns only a thing that holds the character at the position, and
   ~hel-thing-under~ is removed: call ~hel-thing-at~ at the position, or at
   the one before it.
 
 ** Fixed
+- =md= and =mr= look up the pair at the cursor character of a forward
+  selection, not at the character after the selection.
+
 - =C-p= with several cursors gives each cursor the shape of its own paste.
   It took the shape of the last cursor, so a line pasted at the main
   cursor could lose its newline.

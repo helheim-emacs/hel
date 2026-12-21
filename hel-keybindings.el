@@ -91,33 +91,25 @@ use it."
   "F"   #'hel-find-char-backward
   "t"   #'hel-till-char-forward
   "T"   #'hel-till-char-backward
-  "g s" #'hel-first-non-blank
-  "g h" #'hel-beginning-of-line-command
-  "g l" #'hel-end-of-line-command
-  "g g" #'hel-beginning-of-buffer
-  "g e" #'hel-end-of-buffer
+  "g s" '("first non blank" . hel-first-non-blank)
+  "g h" '("beginning of line" . hel-beginning-of-line-command)
+  "g l" '("end of line" . hel-end-of-line-command)
+  "g g" '("beginning of buffer" . hel-beginning-of-buffer)
+  "g e" '("end of buffer" . hel-end-of-buffer)
   "G"   #'hel-end-of-buffer
-  "}"   #'hel-forward-paragraph
-  "{"   #'hel-backward-paragraph
-  "] p" #'hel-forward-paragraph
-  "[ p" #'hel-backward-paragraph
-  "] s" #'hel-mark-sentence-forward
-  "[ s" #'hel-mark-sentence-backward
-  "] ." #'hel-mark-sentence-forward
-  "[ ." #'hel-mark-sentence-backward
-  "] d" #'next-error
-  "[ d" #'previous-error
+  "] d" '("error" . next-error)
+  "[ d" '("error" . previous-error)
   ;; Because page boudaries are displayed as ^L.
-  "] l" #'forward-page
-  "[ l" #'backward-page
+  "] l" '("page" . forward-page)
+  "[ l" '("page" . backward-page)
 
   ;; Easymotion / Avy
-  "g w" #'hel-avy-word-forward
-  "g b" #'hel-avy-word-backward
-  "g W" #'hel-avy-WORD-forward
-  "g B" #'hel-avy-WORD-backward
-  "g j" #'hel-avy-next-line
-  "g k" #'hel-avy-previous-line
+  "g w" '("easymotion word" . hel-avy-word-forward)
+  "g b" '("easymotion word" . hel-avy-word-backward)
+  "g W" '("easymotion WORD" . hel-avy-WORD-forward)
+  "g B" '("easymotion WORD" . hel-avy-WORD-backward)
+  "g j" '("easymotion line" . hel-avy-next-line)
+  "g k" '("easymotion line" . hel-avy-previous-line)
 
   ;; Changes
   "i"   #'hel-insert
@@ -142,8 +134,8 @@ use it."
   "`"   #'hel-downcase
   "M-`" #'hel-upcase
   "~"   #'hel-invert-case
-  "g u" #'hel-downcase
-  "g U" #'hel-upcase
+  "g u" '("downcase" . hel-downcase)
+  "g U" '("upcase" . hel-upcase)
   "="   #'indent-region
   "<"   #'hel-indent-left
   ">"   #'hel-indent-right
@@ -162,14 +154,10 @@ use it."
   ";"   #'hel-collapse-selection
   "C-;" #'hel-exchange-point-and-mark
   "M-;" #'hel-exchange-point-and-mark
-  "g ;" #'hel-exchange-point-and-mark
   "_"   #'hel-trim-whitespace-from-selection
-  "g v" #'hel-restore-cursors
+  "g v" '("restore cursors" . hel-restore-cursors)
   "M-o" #'hel-select-outward-backward
   "M-i" #'hel-select-inward
-
-  ;; Surround
-  "m m" #'hel-jump-to-match-item
 
   ;; Search
   "/"   #'hel-search-forward
@@ -204,10 +192,10 @@ use it."
   "g x"   #'browse-url-at-point
   "g q"   #'fill-paragraph
   "g Q"   #'fill-region-as-paragraph
-  "] b"   #'next-buffer
-  "[ b"   #'previous-buffer
-  "] SPC" #'hel-add-blank-line-below
-  "[ SPC" #'hel-add-blank-line-above
+  "] b"   '("buffer" . next-buffer)
+  "[ b"   '("buffer" . previous-buffer)
+  "] SPC" '("add blank line" . hel-add-blank-line-below)
+  "[ SPC" '("add blank line" . hel-add-blank-line-above)
 
   "z x"   #'save-buffer
   "Z Z"   #'save-buffer
@@ -219,8 +207,8 @@ use it."
   ;; Xref
   "g d" #'xref-find-definitions
   "g r" #'xref-find-references
-  "[ x" #'xref-go-back
-  "] x" #'xref-go-forward)
+  "[ x" '("xref" . xref-go-back)
+  "] x" '("xref" . xref-go-forward))
 
 (hel-keymap-global-set :state 'normal
   ;; Node selection
@@ -228,35 +216,7 @@ use it."
   "M-p" #'hel-select-previous-sibling
   "M-b" #'hel-select-outward-backward
   "M-e" #'hel-select-outward-forward
-  "M-a" #'hel-select-all-siblings
-  "M-I" #'hel-select-all-children
-  "M-j" #'hel-select-all-children
-
-  ;; Text objects
-  "m f"   #'hel-mark-function
-  "m i f" #'hel-mark-function
-  "m a f" #'hel-mark-around-function
-  "] f"   #'hel-mark-function-forward
-  "[ f"   #'hel-mark-function-backward
-  "m t"   #'hel-mark-class
-  "m i t" #'hel-mark-class
-  "m a t" #'hel-mark-around-class
-  "] t"   #'hel-mark-class-forward
-  "[ t"   #'hel-mark-class-backward
-  "m A"   #'hel-mark-argument
-  "m i a" #'hel-mark-argument
-  "m a a" #'hel-mark-around-argument
-  "] a"   #'hel-mark-argument-forward
-  "[ a"   #'hel-mark-argument-backward
-  "m i e" #'hel-mark-entry
-  "m a e" #'hel-mark-around-entry
-  "] e"   #'hel-mark-entry-forward
-  "[ e"   #'hel-mark-entry-backward
-  "m c"   #'hel-mark-comment
-  "m i c" #'hel-mark-comment
-  "m a c" #'hel-mark-around-comment
-  "] c"   #'hel-mark-comment-forward
-  "[ c"   #'hel-mark-comment-backward)
+  "M-a" #'hel-select-all-siblings)
 
 (when hel-want-C-hjkl-keys
   (hel-keymap-global-set :state 'normal
@@ -272,8 +232,8 @@ use it."
   "M-K" #'hel-remove-selections
   ","   #'hel-remove-all-secondary-cursors
   "M-," #'hel-remove-main-cursor
-  "g g" #'hel-first-selection
-  "g e" #'hel-last-selection
+  "g g" '("first selection" . hel-first-selection)
+  "g e" '("last selection" . hel-last-selection)
   "G"   #'hel-last-selection
   "("   #'hel-rotate-selections-backward
   ")"   #'hel-rotate-selections-forward
@@ -285,137 +245,165 @@ use it."
 ;;;; Mark commands
 
 (hel-keymap-global-set :state 'normal
-  "m w"    #'hel-mark-word
-  "m i w"  #'hel-mark-word
-  "m a w"  #'hel-mark-around-word
-  "m W"    #'hel-mark-WORD
-  "m i W"  #'hel-mark-WORD
-  "m a W"  #'hel-mark-around-WORD
+  "m m"     '("match item" . hel-jump-to-match-item)
+  ;; word
+  "m w"     '("word" . hel-mark-word)
+  "m i w"   '("word" . hel-mark-word)
+  "m a w"   '("word" . hel-mark-around-word)
+  ;; WORD
+  "m W"     '("WORD" . hel-mark-WORD)
+  "m i W"   '("WORD" . hel-mark-WORD)
+  "m a W"   '("WORD" . hel-mark-around-WORD)
   ;; sentence
-  "m ."    #'hel-mark-sentence
-  "m i ."  #'hel-mark-sentence
-  "m a ."  #'hel-mark-around-sentence
-  "m i s"  #'hel-mark-sentence
-  "m a s"  #'hel-mark-around-sentence
+  "m i s"   '("sentence" . hel-mark-sentence)
+  "m a s"   '("sentence" . hel-mark-around-sentence)
+  "] s"     '("sentence" . hel-mark-sentence-forward)
+  "[ s"     '("sentence" . hel-mark-sentence-backward)
   ;; paragraph
-  "m p"    #'hel-mark-paragraph
-  "m i p"  #'hel-mark-paragraph
-  "m a p"  #'hel-mark-around-paragraph
+  "m p"     '("paragraph" . hel-mark-paragraph)
+  "m i p"   '("paragraph" . hel-mark-paragraph)
+  "m a p"   '("paragraph" . hel-mark-around-paragraph)
+  "] p"     '("paragraph" . hel-forward-paragraph)
+  "[ p"     '("paragraph" . hel-backward-paragraph)
+  "}"       #'hel-forward-paragraph
+  "{"       #'hel-backward-paragraph
+  ;; function
+  "m f"     '("function" . hel-mark-function)
+  "m i f"   '("function" . hel-mark-function)
+  "m a f"   '("function" . hel-mark-around-function)
+  "] f"     '("function" . hel-mark-function-forward)
+  "[ f"     '("function" . hel-mark-function-backward)
+  ;; class
+  "m t"     '("class" . hel-mark-class)
+  "m i t"   '("class" . hel-mark-class)
+  "m a t"   '("class" . hel-mark-around-class)
+  "] t"     '("class" . hel-mark-class-forward)
+  "[ t"     '("class" . hel-mark-class-backward)
+  ;; argument
+  "m A"     '("argument" . hel-mark-argument)
+  "m i a"   '("argument" . hel-mark-argument)
+  "m a a"   '("argument" . hel-mark-around-argument)
+  "] a"     '("argument" . hel-mark-argument-forward)
+  "[ a"     '("argument" . hel-mark-argument-backward)
+  ;; entry
+  "m i e"   '("entry" . hel-mark-entry)
+  "m a e"   '("entry" . hel-mark-around-entry)
+  "] e"     '("entry" . hel-mark-entry-forward)
+  "[ e"     '("entry" . hel-mark-entry-backward)
+  ;; comment
+  "m c"     '("comment" . hel-mark-comment)
+  "m i c"   '("comment" . hel-mark-comment)
+  "m a c"   '("comment" . hel-mark-around-comment)
+  "] c"     '("comment" . hel-mark-comment-forward)
+  "[ c"     '("comment" . hel-mark-comment-backward)
 
+  ;; select surround
+  "m <t>"   #'hel-mark-inner-surround
+  "m b"     '("brackets" . hel-mark-inner-brackets)
+  "m q"     '("quotes" . hel-mark-inner-quotes)
 
-  "m \""   #'hel-mark-inner-double-quoted
-  "m '"    #'hel-mark-inner-single-quoted
-  "m `"    #'hel-mark-inner-back-quoted
-  "m ("   #'hel-mark-inner-paren
-  "m )"   #'hel-mark-inner-paren
-  "m ["   #'hel-mark-inner-bracket
-  "m ]"   #'hel-mark-inner-bracket
-  "m {"   #'hel-mark-inner-curly
-  "m }"   #'hel-mark-inner-curly
-  "m <"   #'hel-mark-inner-angle
-  "m >"   #'hel-mark-inner-angle
-  "m !"   #'hel-mark-inner-surround
-  "m @"   #'hel-mark-inner-surround
-  "m #"   #'hel-mark-inner-surround
-  "m $"   #'hel-mark-inner-surround
-  "m %"   #'hel-mark-inner-surround
-  "m ^"   #'hel-mark-inner-surround
-  "m &"   #'hel-mark-inner-surround
-  "m *"   #'hel-mark-inner-surround
-  "m ~"   #'hel-mark-inner-surround
-  "m ="   #'hel-mark-inner-surround
-  "m _"   #'hel-mark-inner-surround
+  "m i <t>" #'hel-mark-inner-surround
+  "m i m"   '("any surround pair" . hel-mark-inner-any-pair)
+  "m i b"   '("brackets" . hel-mark-inner-brackets)
+  "m i q"   '("quotes" . hel-mark-inner-quotes)
 
+  "m a <t>" #'hel-mark-around-surround
+  "m a m"   '("any surround pair" . hel-mark-around-any-pair)
+  "m a b"   '("brackets" . hel-mark-around-brackets)
+  "m a q"   '("quotes" . hel-mark-around-quotes)
 
-  "m i \"" #'hel-mark-inner-double-quoted
-  "m i '"  #'hel-mark-inner-single-quoted
-  "m i `"  #'hel-mark-inner-back-quoted
-  "m i (" #'hel-mark-inner-paren
-  "m i )" #'hel-mark-inner-paren
-  "m i [" #'hel-mark-inner-bracket
-  "m i ]" #'hel-mark-inner-bracket
-  "m i {" #'hel-mark-inner-curly
-  "m i }" #'hel-mark-inner-curly
-  "m i <" #'hel-mark-inner-angle
-  "m i >" #'hel-mark-inner-angle
-  "m i !" #'hel-mark-inner-surround
-  "m i @" #'hel-mark-inner-surround
-  "m i #" #'hel-mark-inner-surround
-  "m i $" #'hel-mark-inner-surround
-  "m i %" #'hel-mark-inner-surround
-  "m i ^" #'hel-mark-inner-surround
-  "m i &" #'hel-mark-inner-surround
-  "m i *" #'hel-mark-inner-surround
-  "m i ~" #'hel-mark-inner-surround
-  "m i =" #'hel-mark-inner-surround
-  "m i _" #'hel-mark-inner-surround
+  ;; digital arguments
+  "m -"     #'negative-argument
+  "m 0"     #'digit-argument
+  "m 1"     #'digit-argument
+  "m 2"     #'digit-argument
+  "m 3"     #'digit-argument
+  "m 4"     #'digit-argument
+  "m 5"     #'digit-argument
+  "m 6"     #'digit-argument
+  "m 7"     #'digit-argument
+  "m 8"     #'digit-argument
+  "m 9"     #'digit-argument
 
+  "m i -"   #'negative-argument
+  "m i 0"   #'digit-argument
+  "m i 1"   #'digit-argument
+  "m i 2"   #'digit-argument
+  "m i 3"   #'digit-argument
+  "m i 4"   #'digit-argument
+  "m i 5"   #'digit-argument
+  "m i 6"   #'digit-argument
+  "m i 7"   #'digit-argument
+  "m i 8"   #'digit-argument
+  "m i 9"   #'digit-argument
 
-  "m a \"" #'hel-mark-a-double-quoted
-  "m a '"  #'hel-mark-a-single-quoted
-  "m a `"  #'hel-mark-a-back-quoted
-  "m a (" #'hel-mark-a-paren
-  "m a )" #'hel-mark-a-paren
-  "m a [" #'hel-mark-a-bracket
-  "m a ]" #'hel-mark-a-bracket
-  "m a {" #'hel-mark-a-curly
-  "m a }" #'hel-mark-a-curly
-  "m a <" #'hel-mark-an-angle
-  "m a >" #'hel-mark-an-angle
-  "m a !" #'hel-mark-a-surround
-  "m a @" #'hel-mark-a-surround
-  "m a #" #'hel-mark-a-surround
-  "m a $" #'hel-mark-a-surround
-  "m a %" #'hel-mark-a-surround
-  "m a ^" #'hel-mark-a-surround
-  "m a &" #'hel-mark-a-surround
-  "m a *" #'hel-mark-a-surround
-  "m a ~" #'hel-mark-a-surround
-  "m a =" #'hel-mark-a-surround
-  "m a _" #'hel-mark-a-surround
+  "m a -"   #'negative-argument
+  "m a 0"   #'digit-argument
+  "m a 1"   #'digit-argument
+  "m a 2"   #'digit-argument
+  "m a 3"   #'digit-argument
+  "m a 4"   #'digit-argument
+  "m a 5"   #'digit-argument
+  "m a 6"   #'digit-argument
+  "m a 7"   #'digit-argument
+  "m a 8"   #'digit-argument
+  "m a 9"   #'digit-argument
 
-  "m -"    #'negative-argument
-  "m 0"    #'digit-argument
-  "m 1"    #'digit-argument
-  "m 2"    #'digit-argument
-  "m 3"    #'digit-argument
-  "m 4"    #'digit-argument
-  "m 5"    #'digit-argument
-  "m 6"    #'digit-argument
-  "m 7"    #'digit-argument
-  "m 8"    #'digit-argument
-  "m 9"    #'digit-argument
+  ;; quit
+  "m C-g"        #'keyboard-quit
+  "m ESC"        #'keyboard-quit
+  "m <escape>"   #'keyboard-quit
+  "m i C-g"      #'keyboard-quit
+  "m i ESC"      #'keyboard-quit
+  "m i <escape>" #'keyboard-quit
+  "m a C-g"      #'keyboard-quit
+  "m a ESC"      #'keyboard-quit
+  "m a <escape>" #'keyboard-quit)
 
-  "m i -"  #'negative-argument
-  "m i 0"  #'digit-argument
-  "m i 1"  #'digit-argument
-  "m i 2"  #'digit-argument
-  "m i 3"  #'digit-argument
-  "m i 4"  #'digit-argument
-  "m i 5"  #'digit-argument
-  "m i 6"  #'digit-argument
-  "m i 7"  #'digit-argument
-  "m i 8"  #'digit-argument
-  "m i 9"  #'digit-argument
+;;;; Surround
 
-  "m a -"  #'negative-argument
-  "m a 0"  #'digit-argument
-  "m a 1"  #'digit-argument
-  "m a 2"  #'digit-argument
-  "m a 3"  #'digit-argument
-  "m a 4"  #'digit-argument
-  "m a 5"  #'digit-argument
-  "m a 6"  #'digit-argument
-  "m a 7"  #'digit-argument
-  "m a 8"  #'digit-argument
-  "m a 9"  #'digit-argument)
+;; ms
+(defvar-keymap hel-surround-map
+  :doc "Commands that surround the selection."
+  :name "Surround"
+  "<t>"      #'hel-surround
+  "x"        '("tag" . hel-surround-with-tag)
+  "RET"      '("newlines" . hel-surround-with-newlines)
+  "<return>" #'hel-surround-with-newlines
+  "C-g"      #'keyboard-quit
+  "ESC"      #'keyboard-quit
+  "<escape>" #'keyboard-quit)
+
+;; md
+(defvar-keymap hel-surround-delete-map
+  :doc "Commands that delete the delimiters at the cursor."
+  :name "Delete pair"
+  "<t>"      #'hel-surround-delete
+  "m"        '("any pair" . hel-surround-delete-any-pair)
+  "b"        '("brackets" . hel-surround-delete-any-brackets)
+  "q"        '("quotes" . hel-surround-delete-any-quotes)
+  "x"        '("tag" . hel-surround-delete-tag)
+  "C-g"      #'keyboard-quit
+  "ESC"      #'keyboard-quit
+  "<escape>" #'keyboard-quit)
+
+;; mr
+(defvar-keymap hel-surround-replace-map
+  :doc "Commands that replace the delimiters at the cursor."
+  :name "Replace pair"
+  "<t>"      #'hel-surround-replace
+  "m"        '("any pair" . hel-surround-replace-any-pair)
+  "b"        '("brackets" . hel-surround-replace-any-brackets)
+  "q"        '("quotes" . hel-surround-replace-any-quotes)
+  "x"        '("tag" . hel-surround-replace-tag)
+  "C-g"      #'keyboard-quit
+  "ESC"      #'keyboard-quit
+  "<escape>" #'keyboard-quit)
 
 (hel-keymap-global-set :state 'normal
-  "m s" #'hel-surround
-  "m d" #'hel-surround-delete
-  "m r" #'hel-surround-change
-)
-
+  "m s" `("surround" . ,hel-surround-map)
+  "m d" `("delete surround" . ,hel-surround-delete-map)
+  "m r" `("replace surround" . ,hel-surround-replace-map))
 
 ;;; Emacs state
 

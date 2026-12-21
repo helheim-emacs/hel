@@ -1565,8 +1565,8 @@ which runs last, pastes into its line."
   ("foo `b|ar` baz" "ma`" "foo ^`bar`| baz")
   ;; Point at the delimiters.
   ("foo |\"bar\" baz" "mi\"" "foo \"^bar|\" baz")
-  ;; Right after the closing quote, the string is still the one at the cursor.
-  ("foo \"bar\"| baz" "mi\"" "foo \"^bar|\" baz")
+  ;; The space after the closing quote is outside the pair.
+  ("foo \"bar\"| baz" "mi\"" "foo \"bar\"| baz")
   ;; Nothing to select.
   ("fo|o bar" "mi\"" "fo|o bar")
   ;; Strings in programming modes.
@@ -1582,8 +1582,8 @@ which runs last, pastes into its line."
   (:mode c-mode "f(|\"bar\");" "mi\"" "f(\"^bar|\");")
   (:mode c++-ts-mode "f(|\"bar\");" "mi\"" "f(\"^bar|\");")
   ;; Right after the closing quote.
-  (:mode emacs-lisp-mode "(foo \"bar\"| x)" "mi\"" "(foo \"^bar|\" x)")
-  (:mode c-mode "f(\"bar\"|, x);" "ma\"" "f(^\"bar\"|, x);")
+  (:mode emacs-lisp-mode "(foo \"bar\"| x)" "mi\"" "(foo \"bar\"| x)")
+  (:mode c-mode "f(\"bar\"|, x);" "ma\"" "f(\"bar\"|, x);")
   ;; A selection: the cursor is on its last character when it is forward.
   (:mode emacs-lisp-mode "(foo ^\"bar\"| x)" "mi\"" "(foo \"^bar|\" x)")
   (:mode emacs-lisp-mode "(foo |\"bar\"^ x)" "mi\"" "(foo \"^bar|\" x)")
@@ -1621,7 +1621,7 @@ which runs last, pastes into its line."
   ("<foo b|ar> baz" "ma<" "^<foo bar>| baz")
   ("<foo b|ar> baz" "ma>" "^<foo bar>| baz")
   ;; Nested brackets: the innermost pair around point.
-  ("(a (b|) c)" "mi(" "(a (^b|) c)")
+  ("(a (b|) c)" "mi(" "(a (|b) c)")
   ("(a (b) |c)" "mi(" "(^a (b) c|)")
   ("(a [b|] c)" "mi(" "(^a [b] c|)")
   ;; Point next to a bracket.
@@ -1684,7 +1684,7 @@ which runs last, pastes into its line."
 
 (hel-test-table object-pair-levels
   ;; A repeated key grows outward one pair per press.
-  ("(a (b (c|) d) e)" "mi(" "(a (b (^c|) d) e)")
+  ("(a (b (c|) d) e)" "mi(" "(a (b (|c) d) e)")
   ("(a (b (c|) d) e)" "mi(mi(" "(a (^b (c) d|) e)")
   ("(a (b (c|) d) e)" "mi(mi(mi(" "(^a (b (c) d) e|)")
   ;; At the outermost pair the selection stays.
@@ -1697,27 +1697,47 @@ which runs last, pastes into its line."
   ("(a (b (c|) d) e)" "3ma(" "^(a (b (c) d) e)|")
   ("(a (b (c|) d) e)" "9mi(" "(^a (b (c) d) e|)")
   ;; M-i returns to the selection before.
-  ("(a (b (c|) d) e)" "mi(mi(M-i" "(a (b (^c|) d) e)")
+  ("(a (b (c|) d) e)" "mi(mi(M-i" "(a (b (|c) d) e)")
   ;; With a selection, the pair around the selection.
   ("(foo ^bar|)" "mi(" "(^foo bar|)")
+  ;; On `(' the pair that it opens, also from a region of one character.
+  ("(|(a))" "mi(" "((|a))")
+  ("(^(|a))" "mi(" "((|a))")
   ;; The closest brackets of any shape.
-  ("(a [b {c|} d] e)" "mim" "(a [b {^c|} d] e)")
-  ("(a [b {c|} d] e)" "mb" "(a [b {^c|} d] e)")
-  ("(a [b {c|} d] e)" "mimmim" "(a [^b {c} d|] e)")
-  ("(a [b {c|} d] e)" "mam" "(a [b ^{c}| d] e)")
-  ("(a [b {c|} d] e)" "2mam" "(a ^[b {c} d]| e)")
-  ("(foo)|[bar]" "mam" "(foo)^[bar]|")
-  ("fo|o" "mim" "fo|o"))
+  ("(a [b {c|} d] e)" "mib" "(a [b {|c} d] e)")
+  ("(a [b {c|} d] e)" "mb" "(a [b {|c} d] e)")
+  ("(a [b {c|} d] e)" "mibmib" "(a [^b {c} d|] e)")
+  ("(a [b {c|} d] e)" "mab" "(a [b ^{c}| d] e)")
+  ("(a [b {c|} d] e)" "2mab" "(a ^[b {c} d]| e)")
+  ("(foo)|[bar]" "mab" "(foo)^[bar]|")
+  ("(a < fo|o > b)" "mib" "(^a < foo > b|)")
+  ("<fo|o>" "mib" "<fo|o>")
+  ("<fo|o>" "mi<" "<^foo|>")
+  (:mode html-mode "<fo|o>" "mib" "<^foo|>")
+  (:mode c-mode "if (a < b| && c > d)" "mib" "if (^a < b && c > d|)")
+  (:mode emacs-lisp-mode "(a \"[fo|o]\")" "mib" "(^a \"[foo]\"|)")
+  ("fo|o" "mib" "fo|o"))
 
 (hel-test-table object-quote-edges
-  ;; A string of the major mode counts on its opening quote and right
-  ;; after its closing quote. The string after the cursor wins.
+  ;; A string includes both quote chars. Between adjacent strings,
+  ;; the opening quote belongs to the second string.
   (:mode emacs-lisp-mode "(foo |\"bar\" x)" "ma\"" "(foo ^\"bar\"| x)")
-  (:mode emacs-lisp-mode "(foo \"bar\"| x)" "ma\"" "(foo ^\"bar\"| x)")
+  (:mode emacs-lisp-mode "(foo \"bar|\" x)" "ma\"" "(foo ^\"bar\"| x)")
   (:mode emacs-lisp-mode "(foo \"a\"|\"b\")" "ma\"" "(foo \"a\"^\"b\"|)")
   ;; ma" then mi" selects the inside of the same string.
   (:mode emacs-lisp-mode "(foo \"b|ar\" x)" "ma\"mi\"" "(foo \"^bar|\" x)")
   ("say \"one\" and \"t|wo\"" "ma\"mi\"" "say \"one\" and \"^two|\""))
+
+(hel-test-table object-any-quote
+  ("\" fo|o \"" "miq" "\" ^foo| \"")
+  ("'fo|o'" "maq" "^'foo'|")
+  ("`fo|o`" "mq" "`^foo|`")
+  ("\"outer 'in|ner' text\"" "maq" "\"outer ^'inner'| text\"")
+  ("\"outer 'in|ner' text\"" "2maq" "^\"outer 'inner' text\"|")
+  ;; The legacy Lisp quote pair belongs to the individual quote keys.
+  (:mode emacs-lisp-mode ";; `fo|o'\n" "miq" ";; `fo|o'\n")
+  (:mode python-ts-mode "a = \"\"\" fo|o \"\"\"" "maq" "a = ^\"\"\" foo \"\"\"|")
+  ("fo|o" "miq" "fo|o"))
 
 ;;; Match brackets
 
@@ -1750,6 +1770,9 @@ which runs last, pastes into its line."
   ;; Left brackets add spaces, right brackets do not.
   ("^foo| bar" "ms(" "( ^foo| ) bar")
   ("^foo| bar" "ms)" "(^foo|) bar")
+  ;; A bare cursor wraps its cursor character, also a blank one.
+  ("a| b" "ms)" "a(| )b")
+  ("a^ |b" "ms)" "a(| )b")
   ("^foo| bar" "ms[" "[ ^foo| ] bar")
   ("^foo| bar" "ms]" "[^foo|] bar")
   ("^foo| bar" "ms{" "{ ^foo| } bar")
@@ -1761,13 +1784,21 @@ which runs last, pastes into its line."
   ("^foo| bar" "ms'" "'^foo|' bar")
   ("^foo| bar" "ms`" "`^foo|` bar")
   ("^foo| bar" "ms*" "*^foo|* bar")
+  ("^foo| bar" "msm" "m^foo|m bar")
+  ("^foo| bar" "msb" "b^foo|b bar")
+  ("^foo| bar" "msq" "q^foo|q bar")
   ;; The selection direction is kept.
   ("|foo^ bar" "ms)" "(|foo^) bar")
   ;; Spaces at the ends of the selection stay outside of the delimiters.
   ("x^ foo |bar" "ms)" "x (^foo|) bar")
   ("x^ foo |bar" "ms(" "x ( ^foo| ) bar")
-  ;; Without a selection `ms' does nothing and does not ask for a character.
-  ("foo| bar" "ms" "foo| bar")
+  ("x^  |y" "ms)" "x(^  |)y")
+  ;; A bare cursor surrounds its character and stays on it.
+  ("f|oo bar" "ms)" "f(|o)o bar")
+  ("f|oo bar" "ms(" "f( |o )o bar")
+  ("f|oo bar" "ms\"" "f\"|o\"o bar")
+  ;; At the end of the buffer no character is under the cursor to wrap.
+  ("foo|" "ms)" "foo|")
   ;; A line selection puts the delimiters of left brackets on separate lines.
   ("|foo\nbar\n" "xms(" "(\n|foo\n^)\nbar\n")
   ("|foo\nbar\n" "xms{" "{\n|foo\n^}\nbar\n")
@@ -1776,9 +1807,62 @@ which runs last, pastes into its line."
   ;; Programming modes indent the result.
   (:mode c-mode "|foo;\n" "xms{" "{\n  |foo;\n^}\n")
   ;; Tags.
-  ("^foo| bar" "mstdiv RET" "<div>^foo|</div> bar")
-  ("^foo| bar" "mstdiv SPC class=\"box\" RET" "<div class=\"box\">^foo|</div> bar")
-  ("|foo\nbar\n" "xmstdiv RET" "<div>\n|foo\n^</div>\nbar\n"))
+  ("^foo| bar" "msxdiv RET" "<div>^foo|</div> bar")
+  ("^foo| bar" "msxdiv SPC class=\"box\" RET" "<div class=\"box\">^foo|</div> bar")
+  ("|foo\nbar\n" "xmsxdiv RET" "<div>\n|foo\n^</div>\nbar\n"))
+
+(ert-deftest hel-behaviour-surround-empty-selection ()
+  "Surround insertion leaves an empty selection unchanged without prompting."
+  (-each '("|" "foo|" "foo\n|")
+    (lambda (text)
+      (-each '("ms)" "ms(" "msx" "ms RET")
+        (lambda (keys)
+          (hel-test-with 'text-mode text
+            (hel-test-press! keys)
+            (should (equal (hel-test-render) text))))))))
+
+(ert-deftest hel-behaviour-surround-prefix-prompt ()
+  (hel-test-with 'text-mode "a^foo|b"
+    (should (equal (keymap-prompt (key-binding (kbd "m s"))) "Surround"))))
+
+(ert-deftest hel-behaviour-surround-rejects-function-key ()
+  (hel-test-with 'text-mode "a^foo|b"
+    (should (equal (hel-test-press "ms <f5>")
+                   "Not a surround character: <f5>"))
+    (should (equal (hel-test-render) "a^foo|b"))))
+
+(ert-deftest hel-behaviour-surround-newline-direct-binding ()
+  (hel-test-with 'text-mode "a^foo|b"
+    (should (eq (key-binding (kbd "m s RET")) #'hel-surround-with-newlines))
+    (should (eq (key-binding (kbd "m s <return>")) #'hel-surround-with-newlines))
+    (cl-letf (((symbol-function 'read-char)
+               (lambda (&rest _) (ert-fail "Newline surround read a character"))))
+      (hel-test-press! "ms RET"))
+    (should (equal (hel-test-render) "a\n^foo|\nb"))))
+
+(hel-test-table surround-newline
+  ("a^foo|b" "ms RET" "a\n^foo|\nb")
+  ("a^foo|b" "ms <return>" "a\n^foo|\nb")
+  ("a|foo^b" "ms RET" "a\n|foo^\nb")
+  ("a^ foo |b" "ms RET" "a\n^foo |\nb")
+  ("f|oo" "ms RET" "f\n|o\no")
+  ("a| b" "ms RET" "a\n|\nb")
+  ("|foo\nbar\n" "xms RET" "\n|foo\n^\nbar\n")
+  ("|  foo\nbar\n" "xms RET" "\n|foo\n^\nbar\n")
+  ("|foo" "xms RET" "\n|foo\n^\n")
+  ("|\nbar\n" "xms RET" "\n|\n^\nbar\n")
+  (:mode c-mode "int main() {\n  |foo();\n}\n" "xms RET"
+         "int main() {\n\n|  foo();\n^\n}\n")
+  (:mode c-mode "int main() {^foo();|}\n" "ms RET"
+         "int main() {\n  ^foo();|\n}\n")
+  (:mode c-mode "int main() {|foo();^}\n" "ms RET"
+         "int main() {\n  |foo();^\n}\n")
+  (:mode c-mode "int main() {\n|foo();\n}\n" "xms RET"
+         "int main() {\n\n  |foo();\n^\n}\n")
+  ("foo|" "ms RET" "foo|")
+  ("a^foo|b" "ms RET u" "a^foo|b")
+  ("a^foo|b" "ms RET ." "a\n\n^foo|\n\nb")
+  ("|foo\nbar\n" "C x ms RET" "\n¦foo\n¬\n\n|bar\n^\n"))
 
 (hel-test-table surround-delete
   ("(fo|o) bar" "md(" "fo|o bar")
@@ -1794,23 +1878,29 @@ which runs last, pastes into its line."
   ("fo|o" "md(" "fo|o")
   ;; A selection stays on its text.
   ("(^foo|) bar" "md(" "^foo| bar")
+  ("(^foo|(bar))" "md(" "^foo|(bar)")
   ;; Tags.
-  ("<div>fo|o</div>" "mdtdiv RET" "fo|o")
-  ("<div class=\"box\">fo|o</div>" "mdtdiv RET" "fo|o")
-  ("<a><b>fo|o</b></a>" "mdta RET" "<b>fo|o</b>")
-  ("<a><b>fo|o</b></a>" "mdtRET" "<a>fo|o</a>"))
+  ("<div>fo|o</div>" "mdxdiv RET" "fo|o")
+  ("<div class=\"box\">fo|o</div>" "mdxdiv RET" "fo|o")
+  ("<a><b>fo|o</b></a>" "mdxa RET" "<b>fo|o</b>")
+  ("<a><b>fo|o</b></a>" "mdxRET" "<a>fo|o</a>"))
 
 (hel-test-table surround-delete-padding
-  ;; An opening bracket also deletes the whitespace inside, a closing one
-  ;; deletes only the brackets.
+  ;; Every deletion key removes adjacent inner blanks.
   ("( fo|o ) bar" "md(" "fo|o bar")
-  ("( fo|o ) bar" "md)" " fo|o  bar")
+  ("( fo|o ) bar" "md)" "fo|o bar")
+  ("\" fo|o \" bar" "md\"" "fo|o bar")
+  ("* fo|o * bar" "md*" "fo|o bar")
+  ("<a> fo|o </a> bar" "mdxa RET" "fo|o bar")
   ;; mr keeps the spaces, whatever the key.
   ("( fo|o ) bar" "mr(]" "[ fo|o ] bar")
   ("( fo|o ) bar" "mr)]" "[ fo|o ] bar")
   ;; The closest brackets of any shape.
-  ("(a [fo|o] b)" "mdm" "(a fo|o b)")
+  ("(a [fo|o] b)" "mdb" "(a fo|o b)")
+  ("' fo|o ' bar" "mdq" "fo|o bar")
   ;; The legacy quotes of Emacs Lisp.
+  (:mode emacs-lisp-mode ";; ^foo| here\n" "ms`" ";; `^foo|' here\n")
+  (:mode emacs-lisp-mode ";; ^foo| here\n" "ms'" ";; `^foo|' here\n")
   (:mode emacs-lisp-mode ";; see `fo|o' here\n" "md`" ";; see fo|o here\n")
   (:mode emacs-lisp-mode ";; see `fo|o' here\n" "mi`" ";; see `^foo|' here\n")
   (:mode emacs-lisp-mode ";; see `fo|o' here\n" "mr`\"" ";; see \"fo|o\" here\n"))
@@ -1825,16 +1915,16 @@ which runs last, pastes into its line."
   ("x {\n  b|\n}\n" "md{" "x\n  b|\n")
   ;; Outside a programming mode the text keeps its indentation.
   ("(\n    fo|o\n)\nbar\n" "md(" "    fo|o\nbar\n")
-  ("<div>\nfo|o\n</div>\n" "mdtdiv RET" "fo|o\n")
+  ("<div>\nfo|o\n</div>\n" "mdxdiv RET" "fo|o\n")
   ;; A linewise ms puts the delimiter lines at the least indentation of
   ;; the text and leaves the text as it is.
   ("^  a\n    b\n|" "ms(" "  (\n^  a\n    b\n|  )\n")
-  ("^  a\n    b\n|" "mstdiv RET" "  <div>\n^  a\n    b\n|  </div>\n")
+  ("^  a\n    b\n|" "msxdiv RET" "  <div>\n^  a\n    b\n|  </div>\n")
   ;; mr keeps delimiters on lines of their own.
   (:mode c-mode "if (x)\n  {\n    re|turn;\n  }\n" "mr{("
          "if (x)\n  (\n    re|turn;\n  )\n"))
 
-(hel-test-table surround-change
+(hel-test-table surround-replace
   ;; Only the delimiters change, the layout stays.
   ("(fo|o) bar" "mr([" "[fo|o] bar")
   ("(fo|o) bar" "mr(]" "[fo|o] bar")
@@ -1847,11 +1937,15 @@ which runs last, pastes into its line."
   ("(a (b|b) c)" "mr(]" "(a [b|b] c)")
   ;; A selection stays on its text.
   ("(^foo|) bar" "mr(]" "[^foo|] bar")
+  ("(^foo|(bar))" "mr(]" "[^foo|(bar)]")
+  ("(a [fo|o] b)" "mrb}" "(a {fo|o} b)")
+  ("`fo|o`" "mrq\"" "\"fo|o\"")
+  ("[ fo|o ]" "mr[b" "b fo|o b")
+  ("[ fo|o ]" "mr[q" "q fo|o q")
   ;; Tags.
-  ("<a>fo|o</a>" "mrta RET b RET" "<b>fo|o</b>")
-  ("<a>fo|o</a>" "mrtRET b RET" "<b>fo|o</b>")
-  ("<a>fo|o</a>" "mrtRET b SPC c=\"d\" RET" "<b c=\"d\">fo|o</b>"))
-
+  ("<a>fo|o</a>" "mrxa RET b RET" "<b>fo|o</b>")
+  ("<a>fo|o</a>" "mrxRET b RET" "<b>fo|o</b>")
+  ("<a>fo|o</a>" "mrxRET b SPC c=\"d\" RET" "<b c=\"d\">fo|o</b>"))
 
 ;;; Multiple cursors: creating
 
@@ -2886,6 +2980,9 @@ BEFORE is a function that runs before the keys."
 (hel-behaviour-law semicolon "fo#o boo" ";" #'hel-behaviour--search-o)
 (hel-behaviour-law meta-semicolon "fo#o bar" "M-; v l")
 (hel-behaviour-law underscore "foo# bar" "_")
+(hel-behaviour-law surround "foo# bar" "ms)")
+(hel-behaviour-law mark-inner-pair "a #(foo) b" "mi(")
+(hel-behaviour-law mark-outer-pair "a #(foo) b" "ma(")
 (hel-behaviour-law rotate "f#oo\nbar" "C M-)")
 (hel-behaviour-law select-in "f#oo\nbar" "s")
 (hel-behaviour-law paste-on-newline "foo#\nbar" "p")

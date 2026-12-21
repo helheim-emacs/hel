@@ -253,10 +253,10 @@ in the command loop, and the secondary cursors can pick up on those instead."
   (add-hook hook #'hel-use-lisp-nodes))
 
 (defun hel--emacs-lisp-mode-h ()
-  ;; Add legacy quotes marks to Hel surround functionality.
-  (let ((spec '(:insert ("`" . "'") :remove ("`" . "'"))))
-    (setf (alist-get ?` hel-surround-alist) spec)
-    (setf (alist-get ?' hel-surround-alist) spec))
+  ;; The legacy quotes `like this' of docstrings and comments.
+  (setq-local hel-surround-alist (copy-alist hel-surround-alist))
+  (setf (alist-get ?` hel-surround-alist) '(:delimiters ("`" . "'")))
+  (setf (alist-get ?' hel-surround-alist) '(:delimiters ("`" . "'")))
   ;;
   ;; Teach `imenu' about Hel macros.
   (dolist (i (eval-when-compile
@@ -271,17 +271,6 @@ in the command loop, and the secondary cursors can pick up on those instead."
                            "\\s-+'?\\(" (rx lisp-mode-symbol) "\\)")
                   2))))
     (cl-pushnew i imenu-generic-expression :test #'equal)))
-
-(dolist (keymap (list emacs-lisp-mode-map
-                      lisp-data-mode-map))
-  (hel-keymap-set keymap :state 'normal
-    "m `"   #'hel-mark-inner-legacy-quoted
-    "m '"   #'hel-mark-inner-legacy-quoted
-    "m i `" #'hel-mark-inner-legacy-quoted
-    "m i '" #'hel-mark-inner-legacy-quoted
-    "m a `" #'hel-mark-a-legacy-quoted
-    "m a '" #'hel-mark-a-legacy-quoted))
-
 
 (hel-keymap-set emacs-lisp-compilation-mode-map
   "g"   nil
@@ -323,22 +312,6 @@ use the default Emacs matcher."
             (5 (goto-char (1+ head))
                (show-paren--default)))))
     (show-paren--default)))
-
-(hel-define-command hel-mark-inner-legacy-quoted ()
-  :multiple-cursors t
-  :merge-selections t
-  (interactive)
-  (pcase (hel-surround-4-bounds-at-point "`" "'")
-    (`(,_ ,beg ,end ,_) (hel-select (cons beg end)))))
-
-
-(hel-define-command hel-mark-a-legacy-quoted ()
-  :multiple-cursors t
-  :merge-selections t
-  (interactive)
-  (-when-let ((beg _ _ end) (hel-surround-4-bounds-at-point "`" "'"))
-    (hel-select (cons beg end))))
-
 
 ;;;; Help
 
@@ -729,37 +702,19 @@ If cursor is in read-only area, jump to prompt instead of deleting."
   (defvar which-key-replacement-alist)
   (add-to-list 'which-key-replacement-alist
                '(("^\\(?:C-c w\\|C-w\\) C-[a-z]" . nil) . ignore))
-  ;; Do not display keys bound to following commands in which-key popup.
+  ;; Show only one Enter entry in `ms' menu.
+  (add-to-list 'which-key-replacement-alist
+               '(("^m s <return>$" . nil) . ignore))
+  ;; Hide the default binding.
+  (add-to-list 'which-key-replacement-alist
+               '(("^m \\(?:[sdria] \\)?<t>$" . nil) . ignore))
   (let ((regexp (eval-when-compile
                   (regexp-opt (-map #'symbol-name
-                                    '(hel-m-digit-argument
-                                      hel-mi-digit-argument
-                                      hel-ma-digit-argument
-                                      hel-m-negative-argument
-                                      hel-mi-negative-argument
-                                      hel-ma-negative-argument))))))
+                                    '(keyboard-quit
+                                      digit-argument
+                                      negative-argument))))))
     (add-to-list 'which-key-replacement-alist
-                 `((nil . ,regexp) . ignore)))
-  (let ((regexp (eval-when-compile
-                  (regexp-opt (-map #'symbol-name
-                                    '(hel-mark-a-surround
-                                      hel-mark-a-paren
-                                      hel-mark-a-bracket
-                                      hel-mark-a-curly
-                                      hel-mark-an-angle
-                                      hel-mark-a-double-quoted
-                                      hel-mark-a-single-quoted
-                                      hel-mark-a-back-quoted
-                                      hel-mark-inner-surround
-                                      hel-mark-inner-paren
-                                      hel-mark-inner-bracket
-                                      hel-mark-inner-curly
-                                      hel-mark-inner-angle
-                                      hel-mark-inner-double-quoted
-                                      hel-mark-inner-single-quoted
-                                      hel-mark-inner-back-quoted))))))
-    (add-to-list 'which-key-replacement-alist
-                 `((nil . ,regexp) . ignore))))
+                 `(("^m " . ,regexp) . ignore))))
 
 ;;;; widget
 

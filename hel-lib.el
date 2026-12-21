@@ -115,36 +115,6 @@ selection of an empty line stays a line selection."
   (goto-char (prog1 (marker-position (mark-marker))
                (set-marker (mark-marker) (point)))))
 
-(defun hel-region-direction ()
-  "Return the direction of region: -1 if point precedes mark, 1 otherwise."
-  (if (< (point) (mark-marker)) -1 1))
-
-
-(defun hel-linewise-selection-p (&optional direction)
-  "Return t if active region spawns full logical lines.
-DIRECTION: 1 or -1. If provided — check if region spawns at least one full
-logical line on desired end of the region."
-  (and (use-region-p)
-       (save-excursion
-         (let ((begin (region-beginning))
-               (end (region-end)))
-           (cond ((null direction)
-                  (and (progn (goto-char begin) (bolp))
-                       (progn (goto-char end) (bolp))))
-                 ((<= direction 0)
-                  (goto-char begin)
-                  (and (bolp)
-                       ;; at least one full line is selected:
-                       ;; point is at BEGIN, END should be on a later line
-                       (< (line-end-position) end)))
-                 (t
-                  (goto-char end)
-                  (and (bolp)
-                       ;; at least one full line is selected:
-                       ;; point is at END, BEGIN should be on an earlier line
-                       (< begin (line-beginning-position)))))))))
-
-
 (defsubst hel-sign (num)
   "Return the sign of NUM as -1, 0, or 1."
   (cond ((< num 0) -1)
@@ -158,26 +128,6 @@ logical line on desired end of the region."
 (defsubst hel-clamp (min-val val max-val)
   "Return VAL clamped to the range [MIN-VAL, MAX-VAL]."
   (max min-val (min val max-val)))
-
-(cl-defun hel-looking-at (string &optional (direction 1) regexp?)
-  "Return t if text directly after point toward the DIRECTION
-matches STRING.
-
-If REGEXP? is non-nil STRING will be searched as regexp pattern,
-otherwise it will be searched literally.
-
-When REGEXP? is non-nil this function modifies the match data
-that `match-beginning', `match-end' and `match-data' access."
-  (if regexp?
-      (if (< 0 direction)
-          (looking-at string)
-        (looking-back string (line-beginning-position)))
-    ;; literall
-    (let* ((begin (point))
-           (end (+ begin (* (length string) direction))))
-      (and (<= (point-min) end (point-max))
-           (string-equal (buffer-substring-no-properties begin end) string)))))
-
 
 (defun hel-string-ends-with-newline (string)
   "Return t if STRING ends with newline character."
@@ -216,13 +166,6 @@ RANGE is a (BEGIN . END) pair with BEGIN no greater than END."
   "Return the range of the character at POS.
 At the end of the buffer there is no character, and the range is empty."
   (cons pos (min (1+ pos) (point-max))))
-
-(defun hel-ensure-region-direction (direction)
-  "Exchange point and mark if the region direction mismatches DIRECTION.
-DIRECTION should be 1 or -1."
-  (when (/= direction (hel-region-direction))
-    (hel--exchange-point-and-mark)))
-
 
 (defun hel-destructive-filter (predicate list &optional pointer)
   "Destructively remove elements in LIST that satisfy PREDICATE
@@ -1045,81 +988,6 @@ Blank lines do not count. Return 0 when every line is blank."
       (if (= least most-positive-fixnum)
           0
         least))))
-
-(cl-defun hel-mark-inner-thing (thing &optional (count 1))
-  (cl-assert (/= count 0))
-  (-let (((beg . end) (hel-bounds-of-count-things-at-point thing count)))
-    (hel-select (cons beg end) (hel-sign count))))
-
-
-(defun hel-mark-a-thing (thing count)
-  "Select COUNT THINGs with spacing around.
-Works only with THINGs, that returns the count of steps left to move,
-such as `paragraph', `hel-function'."
-  (-let* (((thing-beg . thing-end) (hel-bounds-of-count-things-at-point thing count))
-          ((beg . end)
-           (or (progn
-                 (goto-char thing-end)
-                 (-if-let ((_ . space-end)
-                           (hel-bounds-of-complement-of-thing-at-point thing))
-                     (cons thing-beg space-end)))
-               (progn
-                 (goto-char thing-beg)
-                 (if-let* ((space-beg
-                            (car (hel-bounds-of-complement-of-thing-at-point thing))))
-                     (cons space-beg thing-end)))
-               (cons thing-beg thing-end))))
-    (hel-select (cons beg end) (hel-sign count))))
-
-
-(defun hel-bounds-of-count-things-at-point (thing count)
-  "Return the bounds of COUNT things at point.
-Count things forward if COUNT is positive, or backward if negative."
-  (cl-assert (/= count 0))
-  (save-excursion
-    (let* ((dir (hel-sign count))
-           (beg (-if-let ((thing-beg . thing-end) (bounds-of-thing-at-point thing))
-                    (progn
-                      (if (< dir 0) (cl-rotatef thing-beg thing-end))
-                      (prog1 thing-beg
-                        (goto-char thing-end)
-                        (cl-callf - count dir)))
-                  ;; else
-                  (forward-thing thing dir)
-                  (forward-thing thing (- dir))
-                  (point)))
-           (end (progn
-                  (setq count (forward-thing thing count))
-                  (point))))
-      (when (/= count 0)
-        (goto-char beg)
-        (forward-thing thing (- count))
-        (setq beg (point)))
-      (if (< end beg) (cl-rotatef beg end))
-      (cons beg end))))
-
-
-(defun hel-bounds-of-complement-of-thing-at-point (thing)
-  "Return the bounds of the gap between two THINGs at point.
-If there is a THING at point — return nil.
-
-Works only with THINGs, that returns the count of steps left to move,
-such as `hel-word', `hel-sentence', `hel-line', `paragraph'."
-  (let ((orig-point (point)))
-    (if-let* ((beg (save-excursion
-                     (and (zerop (forward-thing thing -1))
-                          (forward-thing thing))
-                     (if (<= (point) orig-point)
-                         (point))))
-              (end (save-excursion
-                     (and (zerop (forward-thing thing))
-                          (forward-thing thing -1))
-                     (if (<= orig-point (point))
-                         (point))))
-              ((and (<= beg (point) end)
-                    (< beg end))))
-        (cons beg end))))
-
 
 ;;; Mark-ring
 

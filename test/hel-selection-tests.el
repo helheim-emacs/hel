@@ -299,12 +299,38 @@ direction.  So does the empty selection at the end of the buffer."
                        ((1 . 2) nil t)))
     (should (eq (hel-nonempty-selection selection) selection))))
 
+(ert-deftest hel-selection-trimmed-empty-and-command-start ()
+  (dolist (input '("|" "abc\n|"))
+    (hel-test-with #'fundamental-mode input
+      (should (equal (hel-trimmed-selection) (hel-selection)))
+      (should-not (hel-nonempty-selection (hel-trimmed-selection)))
+      (should-error (hel-mark-text-object 'word :inner 1) :type 'user-error)
+      (should-error (hel-surround-select-pair (hel-selection) nil :inner 1)
+                    :type 'user-error)
+      (let ((text (buffer-string)))
+        (hel-surround "(" ")")
+        (cl-letf (((symbol-function 'hel-surround-read-tag)
+                   (lambda (&rest _) '("<p>" . "</p>"))))
+          (hel-surround-with-tag))
+        (should (equal (buffer-string) text))))))
+
 (ert-deftest hel-selection-trimmed-at-end-of-buffer ()
   (dolist (input '("abc|" "ab |" "ab\t|"))
     (hel-test-with #'fundamental-mode input
       (should (equal (hel-trimmed-selection) '((4 . 4) nil)))
       (should (equal (hel-nonempty-selection (hel-trimmed-selection))
                      '((3 . 4) nil))))))
+
+(ert-deftest hel-selection-trimmed-command-start-at-end-of-buffer ()
+  (hel-test-with #'text-mode "abc|"
+    (hel-mark-text-object 'word :inner 1)
+    (should (equal (hel-selection-bounds (hel-selection)) '(1 . 4))))
+  (dolist (input '("abc|" "ab |" "ab\t|"))
+    (hel-test-with #'fundamental-mode input
+      (let ((text (buffer-string)))
+        (hel-surround "(" ")")
+        (should (equal (buffer-string) text))
+        (should (equal (hel-test-render) input))))))
 
 (ert-deftest hel-selection-trimmed-preserves-whitespace-selection ()
   (hel-test-with #'fundamental-mode "^  |x"

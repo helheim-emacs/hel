@@ -1498,6 +1498,264 @@ A function passed as an argument, as in =foo(() => 1)=, stays an object
 without the call. C#, Java, PHP, Go, Lua and Bash need no shadowing: their
 definitions already hold their attributes.
 
+* Pairs
+
+| Keys        | Pair                                 | Count and repeat |
+|-------------+--------------------------------------+------------------|
+| =mi(= =ma(=, =m(= | parentheses; also =[ { <=              | go outward       |
+| =mib= =mab=, =mb= | the innermost native brackets        | go outward       |
+| =mim= =mam= | the closest brackets, quotation or native string | go outward |
+| =mi"= =ma"=, =m"= | double quotes; also ='= and =`=          | go outward when nested             |
+| =miq= =maq=, =mq= | the innermost quotes                 | go outward when nested |
+| =mi*= =ma*=, =m*= | any other character, with itself     | when they nest   |
+| =md= =mr= + key | delete or replace the two delimiters |                  |
+| =ms= + key    | insert two delimiters                |                  |
+
+A /pair/ is two delimiters around a text, and the commands see it as four
+positions: the start and the end of each delimiter. =mi= selects the text
+between the delimiters, =ma= the text with them, =md= deletes the delimiters,
+and =mr= replaces them. A pair is not a text object: it is a level of nesting,
+not one of a sequence, so a count and a repeated key go outward and never to
+a neighbour.
+
+After =m=, =mi= or =ma=, a printable character without an explicit binding
+selects its pair, so literal delimiters need no individual key binding.
+Explicit actions and numeric arguments take precedence; =C-g=, =ESC= and
+=<escape>= cancel without changing the selection.
+
+** Quotation characters have an unambiguous name
+
+Use ~quote-char~ for a single quotation character in slots, arguments and local
+variables, and in the names of operations on that character. Reserve ~mark~ for
+Emacs's selection mark so the two concepts cannot be confused. Use ~quote-pair~
+for an opening/closing quotation-character pair and ~quote-pairs~ for a list of
+them; a pair is not a single character.
+
+** Finding a pair
+
+Commands choose the pair producer directly. Lookup is independent of insertion
+and whitespace behavior, so a mode can customize one without changing the
+others. A producer finds the pair at a character and the parent of a pair it
+found. Literal-character commands find that character on both sides, as in
+=*bold*=. Emacs Lisp uses legacy quotes =`like this'=, and the Org extension
+uses its emphasis parser for =*=, =/=, =_= and =+=.
+
+The innermost pair containing the cursor character wins. Every character
+of its delimiters belongs to it; the character after the closing
+delimiter does not. In =(a (b)| c)= the cursor is on the space and the pair
+is =(a (b) c)=. In =(a (b|) c)= the cursor is on the closing bracket and the
+pair is =(b)=. If no pair contains the cursor character, there is no pair
+at the cursor, even when another pair starts farther ahead.
+
+Bracket and quotation lookup uses the containing function in code without a
+parser, or the containing string/comment for local text. In prose, use one
+paragraph, or the immediately adjacent two paragraphs when the cursor is in
+a blank gap. These bounds keep local matching from scanning unrelated text.
+Raw string/regexp producers have their own configurable search scope; their
+default is the containing function or paragraph, then the accessible buffer.
+
+- *Strings* come from the query of the language when the buffer has
+  a parser, and from the syntax table otherwise ([[*Quotes][Quotes]]).
+- *Individual bracket keys* search string and comment contents separately from
+  code, so a bracket inside one cannot pair with a bracket outside. The text of
+  the comment or string at the cursor is searched first, and then the code
+  around it: on =(foo "(|" 1)=, =ma(= selects the whole list. The string search
+  stays within the innermost string captured by the language query, or uses the
+  string thing's fallback if that query is unavailable. In code, the pair must
+  use the key's opening and closing characters. Tree-sitter identifies code
+  delimiters where supported; otherwise bounded syntax parsing uses native
+  bracket definitions. Local string and comment scopes come from their public
+  things. In prose, the key finds its shape within the local nesting grammar,
+  so the requested delimiters match independently of the mode's bracket
+  definitions. In code, a shape that is not native, such as =<= and =>=,
+  uses a separate grammar within the default search scope, so its interpretation
+  does not affect code outside that scope.
+- *Two strings*, such as =<<= and =>>=, pair up by searching the text. With
+  =:balanced=, the search skips nested pairs. A producer can use the default
+  search scope, give its own limits, or search the whole accessible buffer.
+  A delimiter must consume text. Regexps that can match overlapping
+  occurrences do not promise the same match bounds in both search
+  directions.
+- *When both delimiters are the same text*, as the stars of =*bold*=, nothing
+  tells an opening delimiter from a closing one. The pair is the nearest
+  delimiter on each side, and a cursor on a delimiter may find nothing.
+- *HTML tags* =mdx= and =mrx= read a tag name; an empty name finds the
+  nearest tags of any name. A cursor inside a tag belongs to that tag.
+- *A function* that returns the four positions around point is the quickest
+  new producer, as for Org emphasis. Hel cannot tell how such pairs nest,
+  so they have no pair around them.
+
+** Going outward
+
+At a bare cursor, =mi(= takes the pair at the cursor character, and on =(=
+that is the pair that this =(= opens. Here the cursor character does not
+count as a selection: the pair of a bracket does not hold that bracket
+inside it, so the rule below would skip it. A region of one character is
+a bare cursor too. With a longer selection, =mi(= takes the smallest pair
+whose inner text holds the selection and is larger. The same rule holds
+for a selection of one character that the previous step of the chain
+made, as =mi(= on =(c)=: otherwise the next =mi(= would take the same
+pair again. Use the bounds recorded in the chain without trimming them,
+so a quoted selection cannot look larger than itself. A repeated =mi(=
+grows one pair per press, and =ma(= then =mi(= selects inside the next
+pair outward. A count stops at the outermost pair. =M-i= returns to the
+selection before, as after =M-o=.
+
+For =mi=, test whether the inner text holds the selection; for =ma=, test
+the whole pair. Compare sizes only after this test, so a pair that does not
+contain the selection cannot hide one that does. When no pair holds the
+selection, take the pair at the cursor: =ma"= then =mi"= can select the inside
+of the same string.
+
+=mi= leaves out leading and trailing whitespace between the delimiters. This
+rule applies equally to brackets, quotations and strings.
+
+** The innermost brackets or quotes
+
+=b= accepts any bracket pair in the buffer's effective syntax. Unlike an
+individual bracket key, it does not search the text of a string or comment
+or declare new brackets. Angle brackets count when tree-sitter identifies a
+node enclosed by them, or in HTML/XML markup modes. In other buffers, use an
+explicit angle key, so comparison operators are not mistaken for brackets.
+
+When searching code, both kinds of keys skip strings and comments so an internal
+bracket cannot close a pair in code. In the syntax-table fallback, each bracket
+must name the other as its matching char; nesting depth alone does not establish
+a match. With tree-sitter, actual delimiter tokens identify the pair.
+
+=q= accepts the quotation marks of its context. The explicit keys
+limit the search to their own mark; a change to one key does not change
+=q=. See [[*Quotes][Quotes]] for the scopes and the string fallback.
+
+=mib= and its short form =mb= leave out whitespace next to the brackets.
+=miq= and its short form =mq= apply the same rule inside quotations.
+=mab= and =maq= include the delimiters.
+
+** The closest pair
+
+=mim= and =mam= choose the smallest eligible bracket pair, quotation or native
+string literal. In =f(“word”)=, =mam= on =word= selects =“word”=; in
+=“see (here)”= it selects =(here)=. A count or repeat can grow from a quotation
+to brackets or from brackets to a quotation, because each outward step
+considers all eligible kinds again.
+
+In code, tree-sitter identifies delimiter pairs where supported; otherwise a
+bounded syntax parsing uses native bracket definitions.
+Angle brackets qualify in tree-delimited constructs and HTML/XML markup, not
+as general prose delimiters or comparison operators. Explicit angle keys still
+request them directly. Local text in a prose paragraph, comment or literal
+body accepts =()=, =[]=, ={}=, =（）= and the quotation marks described in
+[[*Quotes][Quotes]]. A local pair cannot straddle that scope's boundary; an enclosing
+native bracket or literal is a separate candidate. Individual key overrides
+do not change what =m= recognizes.
+
+Test whether a candidate contains the requested selection before comparing
+outer widths, so the chosen pair encloses the selection. Inner selections trim
+leading and trailing whitespace between the delimiters for every pair kind.
+
+=mdm= and =mrm= find the pair at the cursor character, not around the selection.
+They retain the usual deletion layout and replacement rules. As an insertion
+or replacement key, =m= still supplies literal =m= delimiters; searching for the
+closest pair does not determine what to insert. The =mm= motion still moves
+to the matching bracket.
+
+** Surround
+
+=ms= wraps the selection in the delimiters of a key, and a bare cursor wraps its
+character, as a selection of one character, and stays on it. For an inline wrap
+of a selection longer than one character, =ms= leaves whitespace at the edges
+outside the delimiters. The selection follows the wrapped text and keeps its
+direction if it still covers more than one character. A selection of whitespace
+alone stays intact because trimming it would leave nothing to wrap. =ms RET=
+inserts a newline at each selection edge, so a linewise selection gains one
+empty line on each side. It reindents the selected text and the lines split at
+its edges according to the major mode, so the result fits its context, including
+any text after the closing newline. =md= deletes the delimiters of a pair, and
+=mr= replaces them with those of another key. Both find the pair at the cursor
+character, even when the selection covers more than one character. The =ms=,
+=md= and =mr= keymaps bind editing commands. Opening bracket insertion adds
+inner spaces inline and puts the delimiters on separate lines for a line
+selection. Closing bracket insertion stays tight. Tag insertion is tight inline
+and uses separate delimiter lines for a line selection. The selection's layout,
+together with the key's boolean padding setting determines insertion layout.
+Ordinary delimiter settings are shared in an alist; tags and newline actions
+remain separate commands in the keymaps.
+
+Surround insertion leaves an empty selection at the end of the buffer unchanged,
+including tag and newline insertion: there is no cursor character to wrap.
+
+Replacement reads the requested character's delimiter strings from the ordinary
+surround settings, ignoring padding. Either character of a configured asymmetric
+pair gives its opening and closing strings. Unconfigured characters go on both
+sides, including =b=, =q=, =m= and =x=. Only =mrx= reads a new HTML tag and
+replaces an existing tag pair; ordinary replacement does not read tag input.
+=mdb= / =mrb= and =mdq= / =mrq= find the innermost brackets and quotes,
+respectively.
+
+=C-g= and Escape cancel a surround prefix or a delimiter prompt without making
+an edit. Unsupported events cannot become literal delimiters.
+
+Insertion padding follows vim-surround: =ms(= inserts =( foo )= and =ms)=
+inserts =(foo)=. Deletion always removes padding: both =md(= and =md)= turn
+=( foo )= into =foo=, regardless of the insertion padding setting. The pair
+itself always holds the bare brackets, so one producer serves both keys.
+
+- *=md= deletes what goes with a delimiter.* A delimiter alone on its line goes
+  with its whole line, for every key: =md{= and =md}= on braces on lines of
+  their own leave no empty lines. Otherwise, every deletion command takes
+  adjacent inner blanks, so deleting a pair leaves its text without padding.
+  No blanks stay at the end of a line, as after =if (x) {= loses its brace. When
+  insertion and lookup agree and =md= finds the inserted pair, =ms= then =md=
+  with the same key removes that pair and its padding.
+- *=mr= changes only the delimiters.* The layout of the pair already exists, so
+  =mr([= turns =(foo)= into =[foo]= and =( foo )= into =[ foo ]=, and brackets
+  on lines of their own stay there. A selection within the delimiters stays on
+  the same text. Here Hel departs from vim-surround, whose =cs([= adds spaces.
+  With Enter as the replacement key, each delimiter becomes a newline and the
+  affected lines are reindented, as with =ms RET=. Empty pairs work the same
+  way because replacement edits the delimiter spans, not a selection of their
+  contents.
+- *Indentation follows the mode.* After a linewise =ms=, and after =md= removes
+  the line of a delimiter, a mode derived from ~prog-mode~ indents the text
+  again: the text moved one level, and the mode knows by how much. Any other
+  mode keeps the indentation of the text exactly, as of a code block pasted into
+  Markdown, and a linewise =ms= puts each delimiter line at the least
+  indentation of the text.
+
+** Quotes
+
+=miq= and =maq= find the innermost balanced quotation. In text they
+search the current paragraph; in a programming mode they search the
+containing comment or the contents of the containing string. They pair
+="", '', ``, “”, ‘’, «», 「」=. In bare code =q= accepts only the ASCII marks.
+Non-native ASCII quotes in bare code use the default search scope
+([[*Finding a pair][Finding a pair]]) and skip string and comment regions.
+
+Within text, symmetric marks pair in order from the start of the search
+scope, so the gap between two complete quotations is not itself quoted.
+Distinct opening and closing marks share nesting with local brackets: a
+closer matches only the top pending opener, so local asymmetric pairs cannot
+cross. Malformed nesting need not yield a pair. A straight apostrophe between
+word chars belongs to the word and does not open or close a quotation. The
+curly mark =’= closes =‘= even between word chars.
+An escaped symmetric quote in a string includes the escaping backslash in its
+delimiter, so the inner selection leaves out the escape along with the
+quote. An even run of backslashes does not escape the quote that follows.
+An asymmetric delimiter spans only its mark, not a preceding backslash.
+
+If no quotation within a string holds the cursor or selection, the string
+itself counts if it uses an accepted mark. Both delimiters belong to the
+string, including the three quotes on each side of Python's ="""text"""=
+and the prefix of =f"text"=. When a language query identifies the string
+body, the delimiters are the spans on either side, including any tags
+on a raw string. Without a tree-sitter source, the syntax table supplies
+string bounds.
+A comment limits the search but is not itself a fallback pair. Counts
+and repeats go outward, including from an inner quotation to its string.
+
+=mi"=, =mi'= and =mi`=, and their =ma= forms, use the same rule for one
+mark. Mode-specific key settings can supply different pairs.
+
 * The protocol of structural selection
 
 Every command runs one algorithm over one kind of /thing/. A name such as
