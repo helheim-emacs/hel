@@ -114,6 +114,7 @@ stands above the root."
 
 (ert-deftest hel-treesit-shadowed-node-not-largest ()
   "A match is shadowed through any of its nodes, not only its largest one."
+  (hel-test-need-queries 'python)
   (hel-query-tests--with-query-file
       (concat "((comment) @function . (function_definition) @function)\n"
               "(module (function_definition) @_shadowed) @function\n")
@@ -123,6 +124,7 @@ stands above the root."
 
 (ert-deftest hel-treesit-shadowed-nodes-all-count ()
   "A pattern that marks two nodes as shadowed drops the matches of both."
+  (hel-test-need-queries 'python)
   (hel-query-tests--with-query-file
       (concat "(function_definition) @function\n"
               "(module (function_definition) @_shadowed\n"
@@ -134,6 +136,7 @@ stands above the root."
 (ert-deftest hel-treesit-parent-of-several-nodes ()
   "The parent of a thing is the nearest node above all of its nodes: the
 parent of siblings, and the parent of the outer node when the nodes nest."
+  (hel-test-need-queries 'python)
   (hel-query-tests--with-query-file
       (concat "((comment) @function . (function_definition) @function)\n"
               "(class_definition\n"

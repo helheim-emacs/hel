@@ -57,7 +57,7 @@ COMPILE_TARGETS := $(addprefix compile-,$(basename $(SOURCES)))
 
 RUN_ERT := --eval '(ert-run-tests-batch-and-exit (let ((s (getenv "HEL_TEST_SELECTOR"))) (if (and s (not (string-empty-p s))) s t)))'
 
-.PHONY: all check test test-display compile deps emacs bench profile clean help \
+.PHONY: all check test test-display compile deps grammars emacs bench profile clean help \
         $(TEST_TARGETS) $(DISPLAY_TARGETS) $(COMPILE_TARGETS)
 
 all: check
@@ -109,6 +109,9 @@ $(BUILD)/%.elc: %.el $(SOURCES) test/hel-test-compile.el test/hel-test-paths.el
 deps:
 	$(BATCH) -l test/hel-test-deps.el
 
+grammars:
+	$(BATCH) -l test/hel-test-grammars.el
+
 # Benchmarks
 
 bench: $(TEST_PREREQUISITES)
@@ -131,6 +134,7 @@ help:
 	@echo 'make compile        byte-compile every file into $(BUILD)/, fail on warnings'
 	@echo 'make compile-FILE   byte-compile one file, e.g. compile-hel-lib'
 	@echo 'make deps           install the dependencies into .deps/'
+	@echo 'make grammars       install test grammars into build/tree-sitter/'
 	@echo 'make emacs          open an interactive Emacs with the tests loaded'
 	@echo 'make bench          time the commands with many cursors'
 	@echo 'make profile        profile the benchmark scenarios'

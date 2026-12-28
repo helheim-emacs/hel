@@ -669,8 +669,7 @@ bare cursor on that character: the two are the same selection."
   ("One |two.  Three four.  Five." "]s" "One ^two.|  Three four.  Five.")
   ("One two.  Three |four.  Five." "[s" "One two.  |Three f^our.  Five.")
   ("|One two.  Three four.  Five." "2]s" "^One two.  Three four.|  Five.")
-  ("|One two.  Three four.  Five." "].]." "One two.  ^Three four.|  Five.")
-  ("One two.  Three |four.  Five." "[." "One two.  |Three f^our.  Five."))
+  ("|One two.  Three four.  Five." "]s]s" "One two.  ^Three four.|  Five."))
 
 (hel-test-table motion-page
   ("|a\n\f\nb\n\f\nc" "]l" "a\n\f|\nb\n\f\nc")
@@ -865,7 +864,6 @@ cursor character, so extending goes on."
   ("^foo| bar" "M-;" "|foo^ bar")
   ("|foo^ bar" "M-;" "^foo| bar")
   ("^foo| bar" "C-;" "|foo^ bar")
-  ("^foo| bar" "g;" "|foo^ bar")
   ;; A bare cursor has no other end, also as a region of one character.
   ("fo|o bar" "M-;" "fo|o bar")
   ("f^o|o bar" "M-;" "f|oo bar")
@@ -1501,10 +1499,7 @@ which runs last, pastes into its line."
 
 (hel-test-table object-sentence
   ("One two.  Th|ree four.  Five." "mis" "One two.  ^Three four.|  Five.")
-  ("One two.  Th|ree four.  Five." "m." "One two.  ^Three four.|  Five.")
-  ("One two.  Th|ree four.  Five." "mi." "One two.  ^Three four.|  Five.")
   ("One two.  Th|ree four.  Five." "mas" "One two.  ^Three four.  |Five.")
-  ("One two.  Th|ree four.  Five." "ma." "One two.  ^Three four.  |Five.")
   ;; The last sentence takes the space before it.
   ("One two.  Three fo|ur." "mas" "One two.^  Three four.|")
   ("One two.  Th|ree four.  Five.  Six." "2mis" "One two.  ^Three four.  Five.|  Six."))
@@ -1736,8 +1731,13 @@ which runs last, pastes into its line."
   ("\"outer 'in|ner' text\"" "2maq" "^\"outer 'inner' text\"|")
   ;; The legacy Lisp quote pair belongs to the individual quote keys.
   (:mode emacs-lisp-mode ";; `fo|o'\n" "miq" ";; `fo|o'\n")
-  (:mode python-ts-mode "a = \"\"\" fo|o \"\"\"" "maq" "a = ^\"\"\" foo \"\"\"|")
   ("fo|o" "miq" "fo|o"))
+
+(ert-deftest hel-behaviour-object-any-quote-python-string ()
+  "The around quote object includes every quote of a triple-quoted string."
+  (hel-test-need-queries 'python)
+  (hel-test--check-row 'python-ts-mode "a = \"\"\" fo|o \"\"\""
+                       "maq" "a = ^\"\"\" foo \"\"\"|"))
 
 ;;; Match brackets
 

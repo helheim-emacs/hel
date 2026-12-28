@@ -1214,7 +1214,7 @@ directions of the motion, over a count, and at the last sibling."
 (ert-deftest hel-sibling-after-function-object ()
   "Rule 7: after `mif' point is at the header, and M-n shows the header of
 the next function."
-  (hel-test-need 'python)
+  (hel-test-need-queries 'python)
   (hel-test-with #'python-ts-mode "def f():\n    pa|ss\n\ndef g():\n    pass\n"
     (hel-test-run #'hel-mark-function)
     (hel-test-run #'hel-select-next-sibling)
@@ -1643,15 +1643,12 @@ keys are plain bindings in `hel-normal-state-map'."
                    ("M-b" . hel-select-outward-backward)
                    ("M-e" . hel-select-outward-forward)
                    ("M-a" . hel-select-all-siblings)
-                   ("M-I" . hel-select-all-children)
-                   ("M-j" . hel-select-all-children)
                    ("m w" . hel-mark-word)
                    ("m i w" . hel-mark-word)
                    ("m a w" . hel-mark-around-word)
                    ("m W" . hel-mark-WORD)
                    ("m i W" . hel-mark-WORD)
                    ("m a W" . hel-mark-around-WORD)
-                   ("m ." . hel-mark-sentence)
                    ("m i s" . hel-mark-sentence)
                    ("m a s" . hel-mark-around-sentence)
                    ("] s" . hel-mark-sentence-forward)

@@ -319,10 +319,10 @@ The session searches from POS in DIRECTION over its cached vector."
   (hel-test-with #'fundamental-mode "|a\nb\nc"
     (should-not (hel-search "^"))
     (should (= (point) (point-max)))
-    (should-not (hel-search "$" nil -1))
+    (should-not (hel-search "$" -1))
     (should (= (point) (point-min)))
     ;; A bound stops the stepping too.
-    (should-not (hel-search "^" 3))
+    (should-not (hel-search "^" 1 3))
     (should (= (point) 3))))
 
 ;;; hel-complement-ranges

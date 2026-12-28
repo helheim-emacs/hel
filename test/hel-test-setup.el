@@ -41,6 +41,10 @@
 ;; Loading must not start a compiler that writes files.
 (setq native-comp-jit-compilation nil)
 
+;; Missing grammars make the helpers skip a test.  Emacs 31 otherwise asks
+;; to install them while activating the major mode, before that check runs.
+(setq treesit-auto-install-grammar nil)
+
 ;;; Settings that an interactive Emacs has by default and batch Emacs has not
 
 ;; Hel selections are the active region, and the region is active only with

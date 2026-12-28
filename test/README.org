@@ -15,6 +15,7 @@ make test                        # run every suite
 make test-behaviour              # run one suite
 make test-text-object SELECTOR='^hel-maf'   # run some tests
 make compile                     # byte-compile every file, fail on a warning
+make grammars                    # install the tree-sitter grammars for the tests
 make test-display                # run every suite in a terminal frame
 make emacs                       # debug the tests in an interactive Emacs
 make bench                       # time the commands with many cursors
@@ -160,7 +161,8 @@ Pass a variable on the command line, as in =make test SELECTOR=word=.
   ~~/.config/emacs/var/elpaca/builds~. With ~package.el~, use
   =make test HEL_TEST_DEPS=~/.emacs.d/elpa=.
 - ~HEL_TEST_TREESIT~ :: Extra directories with tree-sitter grammars,
-  separated by colons. Emacs also looks in its usual places.
+  separated by colons. The default is ~build/tree-sitter/~, where
+  =make grammars= installs them. Emacs also looks in its usual places.
 - ~CURSORS~, ~REPEAT~, ~SCENARIO~, ~PROFILER~ :: The settings of the
   benchmarks, see [[*Benchmarks and profiling][Benchmarks and profiling]].
 
@@ -280,17 +282,10 @@ A test that passes in batch and fails here depends on the display. It
 shows either a bug that users meet, or a test that expects what only batch
 does.
 
-* Continuous integration
+* Local checks
 
-~.github/workflows/test.yml~ runs =make deps= and =make -k check= on
-Ubuntu for every push and pull request. It uses Emacs 29.4, the last
-release of 29, the oldest major version that Hel supports, then 30.2, 31.1
-and the development snapshot. A
-failure on the snapshot does not fail the run. The runner has no
-tree-sitter grammars, so the tree-sitter tests skip themselves there.
-
-A second step runs =make -k test-display=. It reports its failures without
-failing the run.
+Tests run locally; there is no GitHub Actions test workflow. Run =make check=
+before a commit and =make test-display= for changes that depend on redisplay.
 
 * Running a test file by hand
 

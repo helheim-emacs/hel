@@ -43,6 +43,16 @@
 ;; `pcre2el' first prevents this false warning.
 (require 'pcre2el)
 
+;; Emacs 29's `cl-defsubst' generates over-wide docstrings for long
+;; compiler-macro names.  Check the width of source docstrings, not these
+;; strings that the compiler generates for structure accessors.
+(when (< emacs-major-version 30)
+  (advice-add 'byte-compile--wide-docstring-p :around
+              (lambda (check docstring max-width)
+                (and (not (string-prefix-p "compiler-macro for inlining `"
+                                           docstring))
+                     (funcall check docstring max-width)))))
+
 (setq byte-compile-warnings t
       byte-compile-error-on-warn t
       byte-compile-dest-file-function

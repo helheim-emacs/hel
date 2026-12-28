@@ -17,6 +17,7 @@
 ;;                     the sources on `load-path', so the tests run the
 ;;                     compiled code.  `make' sets it to `build'.
 ;;   HEL_TEST_TREESIT  extra directories with tree-sitter grammars.
+;;                     By default, build/tree-sitter from `make grammars'.
 ;;
 ;; A package directory named `hel' or `hel-*' holds another copy of Hel or
 ;; an extension, and it must never shadow the checkout under test, so this
@@ -69,7 +70,7 @@ to the root of the checkout."
 (setq load-no-native t)
 
 (defvar treesit-extra-load-path)
-(dolist (dir (hel-test--env-dirs "HEL_TEST_TREESIT" nil))
+(dolist (dir (hel-test--env-dirs "HEL_TEST_TREESIT" '("build/tree-sitter")))
   (add-to-list 'treesit-extra-load-path dir))
 
 ;;; hel-test-paths.el ends here

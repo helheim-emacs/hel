@@ -313,8 +313,7 @@ make deps                     # install the dependencies into .deps/
   `make bench` on the scenarios that use it and compare the tables.
 - `make` reads the dependencies from `.deps/` when it exists, and otherwise
   from the Elpaca build directory. Set `HEL_TEST_DEPS` for another layout.
-- CI (`.github/workflows/test.yml`) runs `make deps` and `make -k check` on
-  Emacs 29.4, 30.2, 31.1 and the snapshot.
+- Tests run locally; there is no GitHub Actions test workflow.
 - The user edits the files while an agent works. A temporary change, such
   as breaking code to check that a test catches it, goes into a separate
   `git worktree` in a scratch directory, never into the user's checkout.

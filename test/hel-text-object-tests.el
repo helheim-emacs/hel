@@ -2398,7 +2398,7 @@ With NEEDLE2, also put MARKER2 before it.  NEEDLE2 must come after NEEDLE."
 
 (ert-deftest hel-mif-d-leaves-no-line ()
   "`mif' and `d' on an indented method leave no indentation and no line."
-  (hel-test-need 'python)
+  (hel-test-need-queries 'python)
   (hel-test-with #'python-ts-mode
       "class A:\n    def f(self):\n        |pass\n\n    def g(self):\n        pass\n"
     (hel-test-run #'hel-mark-function)
@@ -2697,7 +2697,7 @@ header comment, and leaves out the header comment of the next function."
   "The header comment of an indented method starts at its line start, so
 deleting the method leaves the next method with its own indentation. The
 header comment of an argument starts at its text."
-  (hel-test-need 'python)
+  (hel-test-need-queries 'python)
   (hel-test-with #'python-ts-mode "class A:\n    def e(self):\n        pass\n\n    # Header of f.\n    def f(self):\n        pa|ss\n\n    def h(self):\n        pass\n"
     (hel-mark-around-function 1)
     (should (equal (hel-test-selection)

@@ -524,11 +524,11 @@ a parser and Emacs 29 and 30.
 | =M-b= |       | expand, with point at the start       | ~expand_selection~    |
 | =M-e= |       | expand, with point at the end         | ~expand_selection~    |
 | =M-a= |       | select all siblings, a cursor on each | ~select_all_siblings~ |
-| =M-I= | =M-j=   | select all children, a cursor on each | ~select_all_children~ |
 
 =M-o= and =M-b= run ~hel-select-outward-backward~, =M-e= runs
 ~hel-select-outward-forward~. The =C-hjkl= keys are bound only when
-~hel-want-C-hjkl-keys~ is non-nil; =M-j= is always bound.
+~hel-want-C-hjkl-keys~ is non-nil. ~hel-select-all-children~ selects every child
+with a separate cursor and has no default key binding.
 
 No command selects from point to the edge of a parent: such a selection
 holds a closing bracket without its opening one, so it cannot be copied,
@@ -540,7 +540,7 @@ cut or surrounded.
 |------------------------+-----------------------+--------------------------------------------|
 | =mw= =miw= =maw=             | word                  | motion ~hel-word-motion~                     |
 | =mW= =miW= =maW=             | WORD                  | motion ~hel-WORD-motion~                     |
-| =m.= =mis= =mas=, =]s= =[s=      | sentence              | motion ~hel-sentence-motion~                 |
+| =mis= =mas=, =]s= =[s=      | sentence              | motion ~hel-sentence-motion~                 |
 | =mp= =mip= =map=, =]p= =[p=, ={= =}= | paragraph             | motion ~hel-paragraph-motion~                |
 | =mf= =mif= =maf=, =]f= =[f=      | function              | query =function=, motion ~hel-function-motion~ |
 | =mt= =mit= =mat=, =]t= =[t=      | class or type         | query =class=                                |
@@ -627,17 +627,17 @@ run in Normal state. The nested Hel keymaps of minor modes come first in
    =:multiple-cursors t= and set the selection with ~hel-select~ or
    ~hel-move-to-pos~.
 
-   =M-a= and =M-I= are the exception. They create secondary cursors, and Hel
-   would replay a =:multiple-cursors t= command for the new cursors too:
-   a new cursor on =[3, 4]= would select =3= and =4=. So they use
-   =:multiple-cursors nil= and visit the cursors that existed before the
-   command with ~hel-with-each-cursor~.
+   =M-a= and ~hel-select-all-children~ are the exception. They create secondary
+   cursors, and Hel would replay a =:multiple-cursors t= command for the new
+   cursors too: a new cursor on =[3, 4]= would select =3= and =4=. So they use
+   =:multiple-cursors nil= and visit the cursors that existed before the command
+   with ~hel-with-each-cursor~.
 
    A command pushes the old point to the mark ring only when it changes the
-   selection. =mi=, =ma=, =]= and =[= push it. Expand and sibling selection
-   push it only at the start of a series of expand, shrink and sibling
-   steps, so returning through the mark ring skips intermediate selections.
-   Shrink, extending over siblings, =M-a= and =M-I= do not push it.
+   selection. =mi=, =ma=, =]= and =[= push it. Expand and sibling selection push
+   it only at the start of a series of expand, shrink and sibling steps, so
+   returning through the mark ring skips intermediate selections. Shrink,
+   extending over siblings, =M-a= and ~hel-select-all-children~ do not push it.
 7. *The command decides the direction of the new selection.* Each choice
    comes from use, not from one rule:
 
@@ -653,14 +653,14 @@ run in Normal state. The nested Hel keymaps of minor modes come first in
    follows the large objects. The property ~hel-thing-selection-direction~
    holds this edge.
 
-   When the command adds objects, on a repeat or with a count beyond ±1,
-   point goes to the edge where they were added: a second =maf= puts point
-   at the end of the next function, and =-2 miw= on =foo b|ar= selects
-   =foo bar= with point before =foo=. Shrink, =M-a=, =M-I=, =M-n= and =M-p=
-   keep the direction, so after =mif= the =M-n= shows the header of the next
-   function. At a bare point, =M-n= and =M-i= give a forward selection and
-   =M-p= a backward one. Other motions put point on their own side: =]f= at the
-   end, =[f= at the start.
+   When the command adds objects, on a repeat or with a count beyond ±1, point
+   goes to the edge where they were added: a second =maf= puts point at the end
+   of the next function, and =-2 miw= on =foo b|ar= selects =foo bar= with point
+   before =foo=. Shrink, =M-a=, ~hel-select-all-children~, =M-n= and =M-p= keep
+   the direction, so after =mif= the =M-n= shows the header of the next
+   function. At a bare point, =M-n= and =M-i= give a forward selection and =M-p=
+   a backward one. Other motions put point on their own side: =]f= at the end,
+   =[f= at the start.
 
    *=v= works with motions*: =w=, =b=, =e=, ={=, =}=, =]f=, =M-n=, =M-p= and
    the others keep the anchor of the selection and move point. =v= makes the
@@ -726,8 +726,8 @@ run in Normal state. The nested Hel keymaps of minor modes come first in
       extend over siblings as in rule 7, preserving the anchor.
     - =M-o= selects the smallest node that holds the selection and is larger
       (rule 1), whether a node is under it or not.
-    - =M-a= puts a cursor on the node under the selection and on its
-      siblings, and =M-I= on its children. With no node under the
+    - =M-a= puts a cursor on the node under the selection and on its siblings,
+      and ~hel-select-all-children~ on its children. With no node under the
       selection, both take the children of the node around it: =M-a= in
       =(f a | b)= puts a cursor on =f=, =a= and =b=.
 
@@ -783,20 +783,19 @@ navigation:
   node counts as the node itself (rule 10).
 - *=M-a= climbs to the first parent with more than one named child* and puts
   a cursor on each named child.
-- *=M-I= skips nodes that have one child with the same range*, such as
-  a Python =expression_statement= that holds only a =call=. With no named
-  children, the selection stays.
+- *~hel-select-all-children~ skips nodes that have one child with the same
+  range*, such as a Python =expression_statement= that holds only a =call=. With
+  no named children, the selection stays.
 
 ** Node commands without a parser
 
-A sexp is a balanced expression defined by the buffer's syntax table,
-including its prefix characters, such as a quote. With no sexp left, a node
-command does not treat trailing whitespace as a node. The parent of a sexp
-is the innermost bracket pair around it, and a top-level sexp has the whole
-buffer as its parent, as a node has the root.
-=M-n= and =M-p= stay inside the pair, =M-a= puts a cursor on every sexp in
-the enclosing pair (every top-level form at top level), and =M-I= on every
-sexp inside the pair under the selection.
+A sexp is a balanced expression defined by the buffer's syntax table, including
+its prefix characters, such as a quote. With no sexp left, a node command does
+not treat trailing whitespace as a node. The parent of a sexp is the innermost
+bracket pair around it, and a top-level sexp has the whole buffer as its parent,
+as a node has the root. =M-n= and =M-p= stay inside the pair, =M-a= puts a
+cursor on every sexp in the enclosing pair (every top-level form at top level),
+and ~hel-select-all-children~ on every sexp inside the pair under the selection.
 
 * Expand and shrink
 
@@ -1946,7 +1945,7 @@ range directly, including the stops at fences.
 │        enclosing-leaf, side-child, expand-steps                    │
 │        value:      node, of a type that each producer chooses      │
 │        producers:  tree-sitter, sexp, Lisp                         │
-│        keys:       M-o, M-i, M-n, M-p, M-b, M-e, M-a, M-I          │
+│        keys:       M-o, M-i, M-n, M-p, M-b, M-e, M-a               │
 └────────────────────────────────────────────────────────────────────┘
 #+end_example
 
