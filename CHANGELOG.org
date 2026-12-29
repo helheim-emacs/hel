@@ -1,4 +1,4 @@
-* [Unreleased]
+* [1.0]
 ** Added
 
 - =mst=, =mdt=, =mrt= — surround functionality for XML/HTML tags.
